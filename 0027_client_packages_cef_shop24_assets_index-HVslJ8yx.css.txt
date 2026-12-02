@@ -1,0 +1,2 @@
+===== FILE: client_packages\cef\shop24\assets\index-HVslJ8yx.css =====
+*{margin:0;padding:0;box-sizing:border-box;font-family:Raleway,sans-serif}html,body{overflow:hidden}#root{background:transparent}::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#ffffff1a;border-radius:3px}::-webkit-scrollbar-thumb:hover{background:#ffffff26}@keyframes fadeIn{0%{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}

@@ -1,0 +1,511 @@
+===== FILE: packages\rp_core\support.js =====
+const db = require('./db');
+
+const TICKET_PRIORITIES = ['low', 'normal', 'high', 'urgent'];
+const TICKET_CATEGORIES = ['bug', 'gameplay', 'account', 'payment', 'admin', 'other'];
+const TICKET_STATUSES = ['open', 'in_progress', 'waiting_player', 'closed'];
+
+async function ensureTables() {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            account_id BIGINT UNSIGNED NOT NULL,
+            player_name VARCHAR(64) NOT NULL,
+            category VARCHAR(32) NOT NULL DEFAULT 'other',
+            priority VARCHAR(16) NOT NULL DEFAULT 'normal',
+            subject VARCHAR(128) NOT NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'open',
+            assigned_admin_id BIGINT UNSIGNED NULL,
+            assigned_admin_name VARCHAR(64) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            closed_at TIMESTAMP NULL,
+            closed_by_admin_id BIGINT UNSIGNED NULL,
+            INDEX idx_support_tickets_account (account_id),
+            INDEX idx_support_tickets_status (status),
+            INDEX idx_support_tickets_assigned (assigned_admin_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS support_messages (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            ticket_id INT NOT NULL,
+            author_type ENUM('player', 'admin') NOT NULL,
+            author_id BIGINT UNSIGNED NOT NULL,
+            author_name VARCHAR(64) NOT NULL,
+            message TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE,
+            INDEX idx_support_messages_ticket (ticket_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+}
+
+function isAdmin(player, level = 1) {
+    return !!player && Number(player.adminLevel || 0) >= level;
+}
+
+function send(player, event, data) {
+    if (player) player.call(event, [JSON.stringify(data)]);
+}
+
+function notify(player, type, message, title = 'PLITKOKLAD RP', duration = 4500) {
+    if (!player) return;
+    try {
+        player.call('client:notify', [type, title, String(message), duration]);
+    } catch (_) {}
+}
+
+// ============================================================
+// PLAYER API
+// ============================================================
+
+// Create new ticket
+mp.events.add('server:support:createTicket', async (player, category, priority, subject, message) => {
+    if (!player || !player.accountId) return;
+
+    await ensureTables();
+
+    try {
+        category = String(category || 'other').toLowerCase();
+        if (!TICKET_CATEGORIES.includes(category)) category = 'other';
+
+        priority = String(priority || 'normal').toLowerCase();
+        if (!TICKET_PRIORITIES.includes(priority)) priority = 'normal';
+
+        subject = String(subject || '').trim().slice(0, 128);
+        if (subject.length < 3) {
+            notify(player, 'error', 'Тема должна содержать минимум 3 символа.');
+            return;
+        }
+
+        message = String(message || '').trim().slice(0, 3000);
+        if (message.length < 10) {
+            notify(player, 'error', 'Описание должно содержать минимум 10 символов.');
+            return;
+        }
+
+        // Check for open tickets limit
+        const [openCount] = await db.query(
+            'SELECT COUNT(*) as cnt FROM support_tickets WHERE account_id = ? AND status IN (?, ?)',
+            [player.accountId, 'open', 'in_progress']
+        );
+        if (openCount[0].cnt >= 3) {
+            notify(player, 'error', 'У вас уже есть 3 открытых обращения. Дождитесь ответа или закройте одно.');
+            return;
+        }
+
+        const [result] = await db.query(
+            'INSERT INTO support_tickets (account_id, player_name, category, priority, subject, status) VALUES (?, ?, ?, ?, ?, ?)',
+            [player.accountId, player.name, category, priority, subject, 'open']
+        );
+
+        const ticketId = result.insertId;
+
+        await db.query(
+            'INSERT INTO support_messages (ticket_id, author_type, author_id, author_name, message) VALUES (?, ?, ?, ?, ?)',
+            [ticketId, 'player', player.accountId, player.name, message]
+        );
+
+        notify(player, 'success', `Обращение #${ticketId} создано. Ожидайте ответа администрации.`);
+        player.call('client:support:ticketCreated', [JSON.stringify({ ticketId, subject })]);
+
+        // Notify admins
+        mp.players.forEach(p => {
+            if (isAdmin(p, 1)) {
+                notify(p, 'info', `Новое обращение #${ticketId} от ${player.name}: ${subject}`);
+            }
+        });
+    } catch (e) {
+        console.error('[SUPPORT] createTicket:', e);
+        notify(player, 'error', 'Не удалось создать обращение.');
+    }
+});
+
+// Get player's tickets
+mp.events.add('server:support:getMyTickets', async (player) => {
+    if (!player || !player.accountId) return;
+
+    await ensureTables();
+
+    try {
+        const [tickets] = await db.query(
+            `SELECT id, category, priority, subject, status, assigned_admin_name, created_at, updated_at, closed_at
+             FROM support_tickets
+             WHERE account_id = ?
+             ORDER BY
+                 CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 created_at DESC
+             LIMIT 50`,
+            [player.accountId]
+        );
+
+        // Get message count for each ticket
+        for (const ticket of tickets) {
+            const [msgCount] = await db.query(
+                'SELECT COUNT(*) as cnt FROM support_messages WHERE ticket_id = ?',
+                [ticket.id]
+            );
+            ticket.messageCount = msgCount[0].cnt;
+        }
+
+        send(player, 'client:support:setMyTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] getMyTickets:', e);
+    }
+});
+
+// Get ticket messages
+mp.events.add('server:support:getTicketMessages', async (player, ticketId) => {
+    if (!player || !player.accountId) return;
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id < 1) return;
+
+    await ensureTables();
+
+    try {
+        // Verify ownership
+        const [ticketRows] = await db.query(
+            'SELECT * FROM support_tickets WHERE id = ? AND account_id = ? LIMIT 1',
+            [id, player.accountId]
+        );
+        if (!ticketRows.length) {
+            notify(player, 'error', 'Обращение не найдено.');
+            return;
+        }
+
+        const [messages] = await db.query(
+            `SELECT author_type, author_name, message, created_at
+             FROM support_messages
+             WHERE ticket_id = ?
+             ORDER BY created_at ASC`,
+            [id]
+        );
+
+        send(player, 'client:support:setTicketMessages', { ticket: ticketRows[0], messages });
+    } catch (e) {
+        console.error('[SUPPORT] getTicketMessages:', e);
+    }
+});
+
+// Reply to ticket (player)
+mp.events.add('server:support:replyTicket', async (player, ticketId, message) => {
+    if (!player || !player.accountId) return;
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id < 1) return;
+
+    await ensureTables();
+
+    try {
+        message = String(message || '').trim().slice(0, 3000);
+        if (message.length < 2) {
+            notify(player, 'error', 'Сообщение слишком короткое.');
+            return;
+        }
+
+        const [ticketRows] = await db.query(
+            'SELECT * FROM support_tickets WHERE id = ? AND account_id = ? LIMIT 1',
+            [id, player.accountId]
+        );
+        if (!ticketRows.length) {
+            notify(player, 'error', 'Обращение не найдено.');
+            return;
+        }
+
+        const ticket = ticketRows[0];
+        if (ticket.status === 'closed') {
+            notify(player, 'error', 'Это обращение закрыто. Создайте новое.');
+            return;
+        }
+
+        await db.query(
+            'INSERT INTO support_messages (ticket_id, author_type, author_id, author_name, message) VALUES (?, ?, ?, ?, ?)',
+            [id, 'player', player.accountId, player.name, message]
+        );
+
+        await db.query(
+            'UPDATE support_tickets SET status = ?, updated_at = NOW() WHERE id = ?',
+            ['waiting_player', id]
+        );
+
+        notify(player, 'success', 'Ответ отправлен.');
+
+        // Notify assigned admin
+        if (ticket.assigned_admin_id) {
+            const admin = mp.players.at(Number(ticket.assigned_admin_id));
+            if (admin && isAdmin(admin, 1)) {
+                notify(admin, 'info', `Игрок ${player.name} ответил в обращении #${id}`);
+            }
+        }
+
+        // Refresh messages
+        const [messages] = await db.query(
+            `SELECT author_type, author_name, message, created_at
+             FROM support_messages
+             WHERE ticket_id = ?
+             ORDER BY created_at ASC`,
+            [id]
+        );
+        send(player, 'client:support:setTicketMessages', { ticket: { ...ticket, status: 'waiting_player' }, messages });
+    } catch (e) {
+        console.error('[SUPPORT] replyTicket:', e);
+        notify(player, 'error', 'Не удалось отправить ответ.');
+    }
+});
+
+// Reopen closed ticket
+mp.events.add('server:support:reopenTicket', async (player, ticketId) => {
+    if (!player || !player.accountId) return;
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id < 1) return;
+
+    await ensureTables();
+
+    try {
+        const [ticketRows] = await db.query(
+            'SELECT * FROM support_tickets WHERE id = ? AND account_id = ? LIMIT 1',
+            [id, player.accountId]
+        );
+        if (!ticketRows.length) {
+            notify(player, 'error', 'Обращение не найдено.');
+            return;
+        }
+
+        const ticket = ticketRows[0];
+        if (ticket.status !== 'closed') {
+            notify(player, 'error', 'Можно открыть только закрытое обращение.');
+            return;
+        }
+
+        await db.query(
+            'UPDATE support_tickets SET status = ?, closed_at = NULL, closed_by_admin_id = NULL, updated_at = NOW() WHERE id = ?',
+            ['open', id]
+        );
+
+        notify(player, 'success', 'Обращение открыто заново.');
+
+        const [messages] = await db.query(
+            `SELECT author_type, author_name, message, created_at
+             FROM support_messages
+             WHERE ticket_id = ?
+             ORDER BY created_at ASC`,
+            [id]
+        );
+        send(player, 'client:support:setTicketMessages', { ticket: { ...ticket, status: 'open' }, messages });
+    } catch (e) {
+        console.error('[SUPPORT] reopenTicket:', e);
+        notify(player, 'error', 'Не удалось открыть обращение.');
+    }
+});
+
+// ============================================================
+// ADMIN API
+// ============================================================
+
+// Get all tickets (admin)
+mp.events.add('server:support:getAllTickets', async (admin) => {
+    if (!isAdmin(admin, 1)) return;
+
+    await ensureTables();
+
+    try {
+        const [tickets] = await db.query(
+            `SELECT t.*,
+                (SELECT COUNT(*) FROM support_messages WHERE ticket_id = t.id) as message_count
+             FROM support_tickets t
+             ORDER BY
+                 CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 t.created_at DESC
+             LIMIT 100`
+        );
+
+        send(admin, 'client:support:setAllTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] getAllTickets:', e);
+    }
+});
+
+// Admin reply to ticket
+mp.events.add('server:support:adminReply', async (admin, ticketId, message, newStatus) => {
+    if (!isAdmin(admin, 1)) return;
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id < 1) return;
+
+    await ensureTables();
+
+    try {
+        message = String(message || '').trim().slice(0, 3000);
+        if (message.length < 2) {
+            notify(admin, 'error', 'Сообщение слишком короткое.');
+            return;
+        }
+
+        const [ticketRows] = await db.query('SELECT * FROM support_tickets WHERE id = ? LIMIT 1', [id]);
+        if (!ticketRows.length) {
+            notify(admin, 'error', 'Обращение не найдено.');
+            return;
+        }
+
+        const ticket = ticketRows[0];
+
+        await db.query(
+            'INSERT INTO support_messages (ticket_id, author_type, author_id, author_name, message) VALUES (?, ?, ?, ?, ?)',
+            [id, 'admin', admin.accountId, admin.name, message]
+        );
+
+        const status = newStatus && TICKET_STATUSES.includes(newStatus) ? newStatus : ticket.status;
+        await db.query(
+            'UPDATE support_tickets SET status = ?, assigned_admin_id = ?, assigned_admin_name = ?, updated_at = NOW() WHERE id = ?',
+            [status, admin.accountId, admin.name, id]
+        );
+
+        notify(admin, 'success', 'Ответ отправлен.');
+
+        // Notify player
+        const player = mp.players.at(Number(ticket.account_id));
+        if (player) {
+            notify(player, 'info', `Администратор ${admin.name} ответил в вашем обращении #${id}`);
+        }
+
+        // Refresh admin view
+        const [tickets] = await db.query(
+            `SELECT t.*,
+                (SELECT COUNT(*) FROM support_messages WHERE ticket_id = t.id) as message_count
+             FROM support_tickets t
+             ORDER BY
+                 CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 t.created_at DESC
+             LIMIT 100`
+        );
+        send(admin, 'client:support:setAllTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] adminReply:', e);
+        notify(admin, 'error', 'Не удалось отправить ответ.');
+    }
+});
+
+// Admin assign ticket
+mp.events.add('server:support:assignTicket', async (admin, ticketId, targetAdminId) => {
+    if (!isAdmin(admin, 2)) return;
+    const id = Number(ticketId);
+    const targetId = Number(targetAdminId);
+    if (!Number.isInteger(id) || id < 1 || !Number.isInteger(targetId) || targetId < 1) return;
+
+    await ensureTables();
+
+    try {
+        const [ticketRows] = await db.query('SELECT * FROM support_tickets WHERE id = ? LIMIT 1', [id]);
+        if (!ticketRows.length) return notify(admin, 'error', 'Обращение не найдено.');
+
+        const [targetAdmin] = await db.query('SELECT accountId, name FROM players WHERE accountId = ? AND adminLevel >= 1 LIMIT 1', [targetId]);
+        if (!targetAdmin.length) return notify(admin, 'error', 'Администратор не найден.');
+
+        await db.query(
+            'UPDATE support_tickets SET assigned_admin_id = ?, assigned_admin_name = ?, status = ?, updated_at = NOW() WHERE id = ?',
+            [targetId, targetAdmin[0].name, 'in_progress', id]
+        );
+
+        notify(admin, 'success', `Обращение #${id} назначено администратору ${targetAdmin[0].name}.`);
+
+        const targetPlayer = mp.players.at(targetId);
+        if (targetPlayer) notify(targetPlayer, 'info', `Вам назначено обращение #${id}`);
+
+        // Refresh
+        const [tickets] = await db.query(
+            `SELECT t.*, (SELECT COUNT(*) FROM support_messages WHERE ticket_id = t.id) as message_count
+             FROM support_tickets t
+             ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 t.created_at DESC LIMIT 100`
+        );
+        send(admin, 'client:support:setAllTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] assignTicket:', e);
+    }
+});
+
+// Admin change priority
+mp.events.add('server:support:changePriority', async (admin, ticketId, priority) => {
+    if (!isAdmin(admin, 1)) return;
+    const id = Number(ticketId);
+    priority = String(priority || '').toLowerCase();
+    if (!Number.isInteger(id) || id < 1 || !TICKET_PRIORITIES.includes(priority)) return;
+
+    await ensureTables();
+
+    try {
+        await db.query('UPDATE support_tickets SET priority = ?, updated_at = NOW() WHERE id = ?', [priority, id]);
+        notify(admin, 'success', `Приоритет обращения #${id} изменён на ${priority}.`);
+
+        const [tickets] = await db.query(
+            `SELECT t.*, (SELECT COUNT(*) FROM support_messages WHERE ticket_id = t.id) as message_count
+             FROM support_tickets t
+             ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 t.created_at DESC LIMIT 100`
+        );
+        send(admin, 'client:support:setAllTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] changePriority:', e);
+    }
+});
+
+// Admin close ticket
+mp.events.add('server:support:closeTicket', async (admin, ticketId) => {
+    if (!isAdmin(admin, 1)) return;
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id < 1) return;
+
+    await ensureTables();
+
+    try {
+        const [ticketRows] = await db.query('SELECT * FROM support_tickets WHERE id = ? LIMIT 1', [id]);
+        if (!ticketRows.length) return notify(admin, 'error', 'Обращение не найдено.');
+
+        if (ticketRows[0].status === 'closed') return notify(admin, 'error', 'Обращение уже закрыто.');
+
+        await db.query(
+            'UPDATE support_tickets SET status = ?, closed_at = NOW(), closed_by_admin_id = ?, updated_at = NOW() WHERE id = ?',
+            ['closed', admin.accountId, id]
+        );
+
+        notify(admin, 'success', `Обращение #${id} закрыто.`);
+
+        const player = mp.players.at(Number(ticketRows[0].account_id));
+        if (player) notify(player, 'info', `Ваше обращение #${id} закрыто администратором ${admin.name}.`);
+
+        const [tickets] = await db.query(
+            `SELECT t.*, (SELECT COUNT(*) FROM support_messages WHERE ticket_id = t.id) as message_count
+             FROM support_tickets t
+             ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 t.created_at DESC LIMIT 100`
+        );
+        send(admin, 'client:support:setAllTickets', tickets);
+    } catch (e) {
+        console.error('[SUPPORT] closeTicket:', e);
+    }
+});
+
+console.log('[SUPPORT] Система поддержки загружена.');
+ 
+// ============================================================
+// DATABASE INITIALIZATION
+// ============================================================
+
+const supportTablesReady = ensureTables()
+    .then(() => {
+        console.log('[SUPPORT] Database tables initialized.');
+        return true;
+    })
+    .catch(error => {
+        console.error('[SUPPORT] Failed to initialize database tables:', error);
+        return false;
+    });
+
+module.exports = {
+    ready: supportTablesReady
+};

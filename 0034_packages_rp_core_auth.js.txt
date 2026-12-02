@@ -1,0 +1,178 @@
+===== FILE: packages\rp_core\auth.js =====
+const crypto = require('crypto');
+const db = require('./db');
+const { spawnPlayerVehicles } = require('./vehicles');
+const { loadClothes } = require('./clothes');
+const demorgan = require('./demorgan');
+
+const spawnPos = new mp.Vector3(-1037.7, -2737.8, 20.1);
+const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function hashPassword(password) {
+    return crypto.createHash('sha256').update(password).digest('hex');
+}
+
+// РџСЂРѕРІРµСЂРєР° Р°РєРєР°СѓРЅС‚Р° РїРѕ Social Club
+mp.events.add('server:checkAccount', async (player) => {
+        if (!player || player.__authCompleted || player.__authCheckPending) return;
+    player.__authCheckPending = true;
+    try {
+        const [rows] = await db.query(
+            'SELECT login FROM accounts WHERE social_club = ? LIMIT 1',
+            [player.socialClub]
+        );
+        if (rows.length > 0) {
+            player.__authCheckPending = false;
+            player.call('client:openAuth', ['login', rows[0].login]);
+        } else {
+            player.__authCheckPending = false;
+            player.call('client:openAuth', ['register', '']);
+        }
+    } catch (err) {
+        player.__authCheckPending = false;
+        console.error('[AUTH] РћС€РёР±РєР° РїСЂРѕРІРµСЂРєРё Р°РєРєР°СѓРЅС‚Р°:', err);
+    }
+});
+
+// Р РµРіРёСЃС‚СЂР°С†РёСЏ
+mp.events.add('server:register', async (player, login, email, password) => {
+    try {
+        login = (login || '').trim();
+        email = (email || '').trim().toLowerCase();
+        password = (password || '').trim();
+
+        if (login.length < 3 || login.length > 24) {
+            return player.call('client:authError', ['Р›РѕРіРёРЅ РѕС‚ 3 РґРѕ 24 СЃРёРјРІРѕР»РѕРІ']);
+        }
+        if (!emailRegex.test(email)) {
+            return player.call('client:authError', ['РќРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ С„РѕСЂРјР°С‚ РїРѕС‡С‚С‹']);
+        }
+        if (password.length < 6) {
+            return player.call('client:authError', ['РџР°СЂРѕР»СЊ РјРёРЅРёРјСѓРј 6 СЃРёРјРІРѕР»РѕРІ']);
+        }
+
+        const [rows] = await db.query(
+            'SELECT login, email FROM accounts WHERE login = ? OR email = ?',
+            [login, email]
+        );
+
+        if (rows.length > 0) {
+            if (rows[0].login.toLowerCase() === login.toLowerCase()) {
+                return player.call('client:authError', ['Р­С‚РѕС‚ Р»РѕРіРёРЅ СѓР¶Рµ Р·Р°РЅСЏС‚']);
+            }
+            return player.call('client:authError', ['Р­С‚Р° РїРѕС‡С‚Р° СѓР¶Рµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ']);
+        }
+
+        const [result] = await db.query(
+            'INSERT INTO accounts (login, email, password, social_club, money, bank) VALUES (?, ?, ?, ?, 5000, 0)',
+            [login, email, hashPassword(password), player.socialClub]
+        );
+
+        await spawnAuthorizedPlayer(player, {
+            id: result.insertId,
+            login,
+            money: 5000,
+            bank: 0,
+            admin_level: 0,
+            faction_id: 0,
+            faction_rank: 0
+        });
+    } catch (err) {
+        console.error('[AUTH] РћС€РёР±РєР° СЂРµРіРёСЃС‚СЂР°С†РёРё:', err);
+        player.call('client:authError', ['РћС€РёР±РєР° СЃРµСЂРІРµСЂР°']);
+    }
+});
+
+// РђРІС‚РѕСЂРёР·Р°С†РёСЏ
+mp.events.add('server:login', async (player, login, password) => {
+    try {
+        const [rows] = await db.query('SELECT * FROM accounts WHERE login = ?', [login.trim()]);
+        if (rows.length === 0) {
+            return player.call('client:authError', ['РђРєРєР°СѓРЅС‚ РЅРµ РЅР°Р№РґРµРЅ']);
+        }
+
+        const account = rows[0];
+        if (account.password !== hashPassword(password.trim())) {
+            return player.call('client:authError', ['РќРµРІРµСЂРЅС‹Р№ РїР°СЂРѕР»СЊ']);
+        }
+
+        const [activeBans] = await db.query(
+            'SELECT id, reason, expires_at FROM bans WHERE account_id = ? AND expires_at > ? ORDER BY expires_at DESC LIMIT 1',
+            [account.id, Date.now()]
+        );
+
+        if (activeBans.length > 0) {
+            const ban = activeBans[0];
+            const expiresText = new Date(Number(ban.expires_at)).toLocaleString('ru-RU', {
+                timeZone: 'Europe/Moscow'
+            });
+
+            return player.call('client:authError', [
+                `Account banned. Reason: ${ban.reason}. Expires: ${expiresText}`
+            ]);
+        }
+
+        await db.query(
+            'DELETE FROM bans WHERE account_id = ? AND expires_at <= ?',
+            [account.id, Date.now()]
+        );
+        await spawnAuthorizedPlayer(player, account);
+    } catch (err) {
+        console.error('[AUTH] РћС€РёР±РєР° РІС…РѕРґР°:', err);
+        player.call('client:authError', ['РћС€РёР±РєР° СЃРµСЂРІРµСЂР°']);
+    }
+});
+
+async function spawnAuthorizedPlayer(player, account) {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS player_mutes (
+            account_id INT PRIMARY KEY,
+            muted_until BIGINT NOT NULL,
+            admin_name VARCHAR(64) NOT NULL,
+            reason VARCHAR(255) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    const [muteRows] = await db.query(
+        'SELECT muted_until FROM player_mutes WHERE account_id = ? LIMIT 1',
+        [account.id]
+    );
+
+    player.muteUntil = muteRows.length ? Number(muteRows[0].muted_until) : 0;
+
+    if (player.muteUntil <= Date.now()) {
+        player.muteUntil = 0;
+        await db.query(
+            'DELETE FROM player_mutes WHERE account_id = ?',
+            [account.id]
+        );
+    }
+    player.accountId = account.id;
+    player.setVariable('accountId', account.id);
+    player.setVariable('money', account.money || 0);
+    player.setVariable('bank', account.bank || 0);
+    player.adminLevel = account.admin_level || 0;
+    player.call('client:setAdminLevel', [player.adminLevel]);
+    player.factionId = account.faction_id || 0;
+    player.factionRank = account.faction_rank || 0;
+    player.setVariable('factionId', player.factionId);
+    player.setVariable('factionRank', player.factionRank);
+
+    player.model = mp.joaat('mp_m_freemode_01');
+    player.name = account.login;
+
+    // РџРѕРґРіСЂСѓР¶Р°РµРј РѕРґРµР¶РґСѓ Рё Р»РёС‡РЅС‹Р№ С‚СЂР°РЅСЃРїРѕСЂС‚ РёР· Р‘Р”
+    await loadClothes(player).catch((e) => console.error('[CLOTHES]', e));
+    await spawnPlayerVehicles(player).catch((e) => console.error('[VEHICLES]', e));
+
+    const isDetained = await demorgan.applyOnLogin(player, account.id);
+    player.__authCompleted = true;
+    player.call('client:authSuccess');
+    player.outputChatBox(`!{#10b981}[РЎРµСЂРІРµСЂ] Р”РѕР±СЂРѕ РїРѕР¶Р°Р»РѕРІР°С‚СЊ, ${account.login}!`);
+
+    // РћС‚РєСЂС‹РІР°РµРј РјРµРЅСЋ РІС‹Р±РѕСЂР° СЃРїР°РІРЅР°
+    if (!isDetained && global.openSpawnMenu) {
+        global.openSpawnMenu(player);
+    }
+}

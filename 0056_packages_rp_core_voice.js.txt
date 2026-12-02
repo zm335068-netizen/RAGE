@@ -1,0 +1,85 @@
+===== FILE: packages\rp_core\voice.js =====
+const VOICE_RANGE = 15;
+const VOICE_RANGE_SQ = VOICE_RANGE * VOICE_RANGE;
+const SYNC_INTERVAL = 500;
+
+const activeConnections = new Map();
+
+function getPlayers() {
+    const players = [];
+    mp.players.forEach(player => players.push(player));
+    return players;
+}
+
+function getDistanceSquared(a, b) {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+function syncVoice() {
+    const players = getPlayers();
+    const desiredConnections = new Set();
+
+    for (const speaker of players) {
+        if (!speaker.accountId) continue;
+
+        for (const listener of players) {
+            if (speaker === listener || !listener.accountId) continue;
+            if (speaker.dimension !== listener.dimension) continue;
+
+            const distance = getDistanceSquared(
+                speaker.position,
+                listener.position
+            );
+
+            if (distance > VOICE_RANGE_SQ) continue;
+
+            const key = `${speaker.id}:${listener.id}`;
+            desiredConnections.add(key);
+
+            if (!activeConnections.has(key)) {
+                try {
+                    speaker.enableVoiceTo(listener);
+                    activeConnections.set(key, { speaker, listener });
+                } catch (error) {
+                    console.error('[VOICE] Connection error:', error);
+                }
+            }
+        }
+    }
+
+    for (const [key, connection] of activeConnections) {
+        if (desiredConnections.has(key)) continue;
+
+        try {
+            connection.speaker.disableVoiceTo(connection.listener);
+        } catch (error) {
+            // Игрок мог уже отключиться
+        }
+
+        activeConnections.delete(key);
+    }
+}
+
+mp.events.add('playerQuit', (player) => {
+    for (const [key, connection] of activeConnections) {
+        if (
+            connection.speaker === player ||
+            connection.listener === player
+        ) {
+            if (connection.speaker !== player) {
+                try {
+                    connection.speaker.disableVoiceTo(player);
+                } catch (error) {}
+            }
+
+            activeConnections.delete(key);
+        }
+    }
+});
+
+setInterval(syncVoice, SYNC_INTERVAL);
+
+console.log('[VOICE] Proximity voice system loaded. Range: ' + VOICE_RANGE + 'm');

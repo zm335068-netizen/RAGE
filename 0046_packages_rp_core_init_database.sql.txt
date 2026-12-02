@@ -1,0 +1,248 @@
+===== FILE: packages\rp_core\init_database.sql =====
+-- Инициализация базы данных для ragemp_rp
+-- Запустите в MySQL: mysql -u root -p < init_database.sql
+
+CREATE DATABASE IF NOT EXISTS `ragemp_rp` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `ragemp_rp`;
+
+-- Таблица аккаунтов
+CREATE TABLE IF NOT EXISTS `accounts` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `login` VARCHAR(32) NOT NULL UNIQUE,
+    `email` VARCHAR(128) NOT NULL UNIQUE,
+    `password` VARCHAR(64) NOT NULL,
+    `social_club` VARCHAR(64) NOT NULL UNIQUE,
+    `money` INT DEFAULT 5000,
+    `bank` INT DEFAULT 0,
+    `admin_level` TINYINT DEFAULT 0,
+    `faction_id` INT DEFAULT 0,
+    `faction_rank` INT DEFAULT 0,
+    `phone_number` VARCHAR(20) DEFAULT NULL,
+    `pos_x` FLOAT DEFAULT NULL,
+    `pos_y` FLOAT DEFAULT NULL,
+    `pos_z` FLOAT DEFAULT NULL,
+    `heading` FLOAT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица банов
+CREATE TABLE IF NOT EXISTS `bans` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `login` VARCHAR(32) NOT NULL,
+    `admin_name` VARCHAR(64) NOT NULL,
+    `reason` VARCHAR(255) NOT NULL,
+    `expires_at` BIGINT NOT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_account_id` (`account_id`),
+    INDEX `idx_login` (`login`),
+    INDEX `idx_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица логов админов
+CREATE TABLE IF NOT EXISTS `admin_logs` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `admin_id` INT NOT NULL,
+    `admin_name` VARCHAR(64) NOT NULL,
+    `action` VARCHAR(64) NOT NULL,
+    `details` VARCHAR(255) NOT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_admin_id` (`admin_id`),
+    INDEX `idx_action` (`action`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица последней позиции спавна
+CREATE TABLE IF NOT EXISTS `player_last_spawn` (
+    `account_id` INT PRIMARY KEY,
+    `x` FLOAT NOT NULL,
+    `y` FLOAT NOT NULL,
+    `z` FLOAT NOT NULL,
+    `heading` FLOAT DEFAULT 0,
+    `last_quit` BIGINT DEFAULT 0,
+    `was_dead` TINYINT(1) DEFAULT 0,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица персонажей (если нужна система персонажей)
+CREATE TABLE IF NOT EXISTS `characters` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `name` VARCHAR(32) NOT NULL,
+    `sex` TINYINT DEFAULT 0,
+    `skin` INT DEFAULT 0,
+    `money` INT DEFAULT 5000,
+    `bank` INT DEFAULT 0,
+    `pos_x` FLOAT DEFAULT -1037.7,
+    `pos_y` FLOAT DEFAULT -2737.8,
+    `pos_z` FLOAT DEFAULT 20.1,
+    `heading` FLOAT DEFAULT 330,
+    `health` FLOAT DEFAULT 100,
+    `armour` FLOAT DEFAULT 0,
+    `hunger` INT DEFAULT 100,
+    `thirst` INT DEFAULT 100,
+    `faction_id` INT DEFAULT 0,
+    `faction_rank` INT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    INDEX `idx_account_id` (`account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица транспорта
+CREATE TABLE IF NOT EXISTS `vehicles` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `owner_id` INT NOT NULL,
+    `model` VARCHAR(64) NOT NULL,
+    `plate` VARCHAR(16) NOT NULL,
+    `color1` INT DEFAULT 0,
+    `color2` INT DEFAULT 0,
+    `pos_x` FLOAT DEFAULT -1037.7,
+    `pos_y` FLOAT DEFAULT -2737.8,
+    `pos_z` FLOAT DEFAULT 20.1,
+    `heading` FLOAT DEFAULT 0,
+    `health` FLOAT DEFAULT 1000,
+    `fuel` FLOAT DEFAULT 100,
+    `mileage` FLOAT DEFAULT 0,
+    `locked` TINYINT(1) DEFAULT 1,
+    `engine` TINYINT(1) DEFAULT 0,
+    `garage` TINYINT(1) DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`owner_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    INDEX `idx_owner_id` (`owner_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица инвентаря
+CREATE TABLE IF NOT EXISTS `inventory` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `item_key` VARCHAR(64) NOT NULL,
+    `amount` INT DEFAULT 1,
+    `data` JSON DEFAULT NULL,
+    `slot` INT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    INDEX `idx_account_id` (`account_id`),
+    INDEX `idx_item_key` (`item_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица одежды
+CREATE TABLE IF NOT EXISTS `clothes` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `component` INT NOT NULL,
+    `drawable` INT NOT NULL,
+    `texture` INT NOT NULL,
+    `palette` INT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `unique_component` (`account_id`, `component`),
+    INDEX `idx_account_id` (`account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица домов
+CREATE TABLE IF NOT EXISTS `houses` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `owner_id` INT DEFAULT NULL,
+    `price` INT DEFAULT 0,
+    `interior` INT DEFAULT 0,
+    `pos_x` FLOAT NOT NULL,
+    `pos_y` FLOAT NOT NULL,
+    `pos_z` FLOAT NOT NULL,
+    `heading` FLOAT DEFAULT 0,
+    `locked` TINYINT(1) DEFAULT 1,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`owner_id`) REFERENCES `accounts`(`id`) ON DELETE SET NULL,
+    INDEX `idx_owner_id` (`owner_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица семей
+CREATE TABLE IF NOT EXISTS `families` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `name` VARCHAR(64) NOT NULL UNIQUE,
+    `leader_id` INT NOT NULL,
+    `house_id` INT DEFAULT NULL,
+    `money` BIGINT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`leader_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    FOREIGN KEY (`house_id`) REFERENCES `houses`(`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица членов семей
+CREATE TABLE IF NOT EXISTS `family_members` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `family_id` INT NOT NULL,
+    `account_id` INT NOT NULL,
+    `rank` INT DEFAULT 0,
+    `joined_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`family_id`) REFERENCES `families`(`id`) ON DELETE CASCADE,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `unique_member` (`family_id`, `account_id`),
+    INDEX `idx_family_id` (`family_id`),
+    INDEX `idx_account_id` (`account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица промокодов
+CREATE TABLE IF NOT EXISTS `promocodes` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `code` VARCHAR(32) NOT NULL UNIQUE,
+    `money` INT DEFAULT 0,
+    `item_key` VARCHAR(64) DEFAULT NULL,
+    `item_amount` INT DEFAULT 1,
+    `max_uses` INT DEFAULT 1,
+    `used_count` INT DEFAULT 0,
+    `expires_at` BIGINT DEFAULT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица использованных промокодов
+CREATE TABLE IF NOT EXISTS `promocode_usage` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `promocode_id` INT NOT NULL,
+    `account_id` INT NOT NULL,
+    `used_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`promocode_id`) REFERENCES `promocodes`(`id`) ON DELETE CASCADE,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `unique_usage` (`promocode_id`, `account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица работ
+CREATE TABLE IF NOT EXISTS `jobs` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `job_type` VARCHAR(32) NOT NULL,
+    `level` INT DEFAULT 1,
+    `exp` INT DEFAULT 0,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `unique_job` (`account_id`, `job_type`),
+    INDEX `idx_account_id` (`account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Таблица репортов
+CREATE TABLE IF NOT EXISTS `reports` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `account_id` INT NOT NULL,
+    `player_name` VARCHAR(32) NOT NULL,
+    `text` TEXT NOT NULL,
+    `status` TINYINT DEFAULT 0,
+    `admin_id` INT DEFAULT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `closed_at` TIMESTAMP DEFAULT NULL,
+    FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE,
+    INDEX `idx_status` (`status`),
+    INDEX `idx_account_id` (`account_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Вставка тестовых промокодов
+INSERT IGNORE INTO `promocodes` (`code`, `money`, `item_key`, `item_amount`, `max_uses`) VALUES
+('START', 5000, NULL, 0, 1000),
+('BONUS', 2500, 'medkit', 1, 1000);
+
+-- Проверка
+SHOW TABLES;
+SELECT 'Database initialized successfully!' as status;

@@ -1,0 +1,133 @@
+===== FILE: packages\rp_core\clothes.js =====
+const db = require('./db');
+const { changeMoney } = require('./economy');
+
+const SHOP_POS = new mp.Vector3(75.4, -1392.9, 29.3);
+
+const CATALOG = {
+    tops: [
+        { id: 't1', name: 'Базовая футболка', comp: 11, draw: 0, tex: 0, price: 250 },
+        { id: 't2', name: 'Чёрная худи', comp: 11, draw: 7, tex: 0, price: 650 },
+        { id: 't3', name: 'Кожаная куртка', comp: 11, draw: 12, tex: 0, price: 1400 },
+        { id: 't4', name: 'Деловой пиджак', comp: 11, draw: 24, tex: 0, price: 2200 },
+        { id: 't5', name: 'Спортивная олимпийка', comp: 11, draw: 38, tex: 0, price: 900 }
+    ],
+    legs: [
+        { id: 'l1', name: 'Классические джинсы', comp: 4, draw: 0, tex: 0, price: 400 },
+        { id: 'l2', name: 'Чёрные джоггеры', comp: 4, draw: 5, tex: 0, price: 550 },
+        { id: 'l3', name: 'Брюки строгие', comp: 4, draw: 10, tex: 0, price: 850 },
+        { id: 'l4', name: 'Карго штаны', comp: 4, draw: 15, tex: 0, price: 700 }
+    ],
+    shoes: [
+        { id: 's1', name: 'Кеды классические', comp: 6, draw: 1, tex: 0, price: 350 },
+        { id: 's2', name: 'Кроссовки спорт', comp: 6, draw: 4, tex: 0, price: 600 },
+        { id: 's3', name: 'Туфли кожаные', comp: 6, draw: 10, tex: 0, price: 950 },
+        { id: 's4', name: 'Ботинки высокие', comp: 6, draw: 12, tex: 0, price: 800 }
+    ],
+    hats: [
+        { id: 'h0', name: 'Снять головной убор', prop: 0, draw: -1, tex: 0, price: 0 },
+        { id: 'h1', name: 'Кепка чёрная', prop: 0, draw: 4, tex: 0, price: 300 },
+        { id: 'h2', name: 'Шапка бини', prop: 0, draw: 5, tex: 0, price: 250 },
+        { id: 'h3', name: 'Панама', prop: 0, draw: 12, tex: 0, price: 400 }
+    ]
+};
+
+mp.markers.new(1, new mp.Vector3(SHOP_POS.x, SHOP_POS.y, SHOP_POS.z - 1.0), 1.4, {
+    color: [225, 29, 72, 160],
+    visible: false
+});
+
+mp.labels.new('~r~Магазин одежды~n~~w~Нажмите ~r~E~w~ чтобы примерить', new mp.Vector3(SHOP_POS.x, SHOP_POS.y, SHOP_POS.z + 0.5), {
+    los: true,
+    font: 4,
+    drawDistance: 12
+});
+
+function applyItem(player, item) {
+    if (item.prop !== undefined) {
+        if (item.draw === -1) {
+            player.setProp(item.prop, 255, 0);
+        } else {
+            player.setProp(item.prop, item.draw, item.tex || 0);
+        }
+    } else {
+        player.setClothes(item.comp, item.draw, item.tex || 0, 2);
+    }
+}
+
+async function loadClothes(player) {
+    if (!player.accountId) return;
+    const [rows] = await db.query('SELECT clothes FROM accounts WHERE id = ?', [player.accountId]);
+    if (!rows.length || !rows[0].clothes) {
+        player.savedClothes = {};
+        return;
+    }
+    try {
+        player.savedClothes = JSON.parse(rows[0].clothes);
+        Object.values(player.savedClothes).forEach((item) => applyItem(player, item));
+    } catch {
+        player.savedClothes = {};
+    }
+}
+
+function findItem(cat, id) {
+    return (CATALOG[cat] || []).find((x) => x.id === id);
+}
+
+// Открытие магазина по клавише E
+mp.events.add('server:clothesInteract', async (player) => {
+    if (!player.accountId) return;
+    if (player.dist(SHOP_POS) > 2.5) return;
+
+    await loadClothes(player);
+    const money = player.getVariable('money') || 0;
+    player.call('client:openClothes', [JSON.stringify({ money, catalog: CATALOG })]);
+});
+
+// Примерка без покупки
+mp.events.add('server:previewClothes', (player, cat, id) => {
+    const item = findItem(cat, id);
+    if (item) applyItem(player, item);
+});
+
+// Покупка вещи
+mp.events.add('server:buyClothes', async (player, cat, id) => {
+    if (!player.accountId) return;
+    const item = findItem(cat, id);
+    if (!item) return;
+
+    const money = player.getVariable('money') || 0;
+    if (money < item.price) {
+        return player.call('client:clothesNotify', ['error', `Недостаточно средств (нужно $${item.price}).`]);
+    }
+
+    if (item.price > 0) await changeMoney(player, -item.price);
+    applyItem(player, item);
+
+    if (!player.savedClothes) player.savedClothes = {};
+    player.savedClothes[cat] = item;
+
+    await db.query('UPDATE accounts SET clothes = ? WHERE id = ?', [
+        JSON.stringify(player.savedClothes),
+        player.accountId
+    ]);
+
+    const newMoney = player.getVariable('money') || 0;
+    player.call('client:clothesNotify', ['ok', `Куплено: ${item.name} (-$${item.price})`, newMoney]);
+});
+
+// Закрытие магазина — возвращаем купленный гардероб (убираем некупленную примерку)
+mp.events.add('server:closeClothes', (player) => {
+    if (player.savedClothes) {
+        Object.values(player.savedClothes).forEach((item) => applyItem(player, item));
+    }
+});
+
+mp.events.addCommand('tpclothes', (player) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    player.dimension = 0;
+    player.position = new mp.Vector3(75.4, -1390.5, 29.3);
+    player.outputChatBox('!{#10b981}[Телепорт] Вы у магазина одежды.');
+});
+
+module.exports = { loadClothes };

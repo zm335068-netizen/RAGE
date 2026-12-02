@@ -1,0 +1,393 @@
+===== FILE: packages\rp_core\factions.js =====
+const db = require('./db');
+
+// Конфигурация фракций: название, цвет чата, цвет авто [R, G, B], ранги и доступные машины
+const FACTIONS = {
+    1: {
+        name: 'LSPD',
+        color: '#3b82f6',
+        vehColor: [20, 40, 120],
+        ranks: ['Кадет', 'Офицер', 'Сержант', 'Лейтенант', 'Шеф полиции'],
+        vehicles: ['police', 'police2', 'police3', 'policet']
+    },
+    2: {
+        name: 'FIB',
+        color: '#6366f1',
+        vehColor: [15, 15, 15],
+        ranks: ['Стажёр', 'Агент', 'Спецагент', 'Инспектор', 'Директор FIB'],
+        vehicles: ['fbi', 'fbi2', 'cognoscenti2']
+    },
+    3: {
+        name: 'EMS',
+        color: '#ef4444',
+        vehColor: [220, 220, 220],
+        ranks: ['Интерн', 'Парамедик', 'Врач', 'Зам. главврача', 'Главврач'],
+        vehicles: ['ambulance', 'emsnspeedo']
+    },
+    4: {
+        name: 'RUSSIAN MAFIA',
+        color: '#b91c1c',
+        vehColor: [25, 25, 25],
+        ranks: ['Новичок', 'Боец', 'Авторитет', 'Заместитель', 'Главарь'],
+        vehicles: ['schafter2', 'sultan', 'granger']
+    },
+    5: {
+        name: 'GOVERNMENT',
+        color: '#2563eb',
+        vehColor: [25, 45, 100],
+        ranks: ['Стажёр', 'Сотрудник', 'Старший сотрудник', 'Заместитель', 'Губернатор'],
+        vehicles: ['schafter2', 'washington', 'granger']
+    },
+    6: {
+        name: 'ITALIAN MAFIA',
+        color: '#d6a542',
+        vehColor: [20, 20, 20],
+        ranks: ['Новичок', 'Боец', 'Капо', 'Консильери', 'Дон'],
+        vehicles: ['schafter2', 'sultan', 'cognoscenti']
+    },
+    7: {
+        name: 'SHERIFF DEPARTMENT',
+        color: '#a16207',
+        vehColor: [120, 85, 35],
+        ranks: [
+            'Кадет',
+            'Депутат',
+            'Помощник шерифа',
+            'Заместитель шерифа',
+            'Шериф'
+        ],
+        vehicles: ['sheriff', 'sheriff2', 'policeb']
+    },
+};
+
+function getRankName(factionId, rank) {
+    const f = FACTIONS[factionId];
+    if (!f) return 'Нет';
+    return f.ranks[rank - 1] || `Ранг ${rank}`;
+}
+
+async function saveFaction(player) {
+    player.setVariable('factionId', player.factionId);
+    player.setVariable('factionRank', player.factionRank);
+    await db.query(
+        'UPDATE accounts SET faction_id = ?, faction_rank = ? WHERE id = ?',
+        [player.factionId, player.factionRank, player.accountId]
+    );
+}
+
+// /setleader [id] [factionId] — назначить лидера (для админов 4+ уровня, 0 — снять)
+mp.events.addCommand('setleader', async (player, fullText, idStr, facStr) => {
+    await rankConfigReady;
+    if (!player.adminLevel || player.adminLevel < 4) {
+        return player.outputChatBox('!{#ef4444}[Админ] Недостаточно прав.');
+    }
+    const target = mp.players.at(parseInt(idStr));
+    const facId = parseInt(facStr);
+    if (!target || isNaN(facId) || (facId !== 0 && !FACTIONS[facId])) {
+        return player.outputChatBox('!{#ef4444}Использование: /setleader [id] [0-7] (0-снять, 1-LSPD, 2-FIB, 3-EMS, 4-Russian Mafia, 5-Government, 6-Italian Mafia, 7-Sheriff Department)');
+    }
+
+    target.factionId = facId;
+    target.factionRank = facId === 0 ? 0 : FACTIONS[facId].ranks.length;
+    await saveFaction(target);
+
+    if (facId === 0) {
+        player.outputChatBox(`!{#f59e0b}[Админ] Вы сняли игрока ${target.name} с лидерки.`);
+        target.outputChatBox('!{#f59e0b}[Фракция] Вы были сняты с поста лидера.');
+    } else {
+        const fName = FACTIONS[facId].name;
+        player.outputChatBox(`!{#10b981}[Админ] ${target.name} назначен лидером ${fName}.`);
+        target.outputChatBox(`!{#10b981}[Фракция] Вы назначены лидером ${fName}!`);
+    }
+});
+
+// /invite [id] — принять во фракцию (с 4 ранга)
+mp.events.addCommand('invite', async (player, fullText, idStr) => {
+    await rankConfigReady;
+    if (!player.factionId || player.factionRank < getManagementRank(player.factionId)) {
+        return player.outputChatBox('!{#ef4444}[Фракция] Принимать могут только 4+ ранги.');
+    }
+    const target = mp.players.at(parseInt(idStr));
+    if (!target || !target.accountId) return player.outputChatBox('!{#ef4444}Игрок не найден.');
+    if (target.factionId > 0) return player.outputChatBox('!{#ef4444}Игрок уже состоит во фракции.');
+
+    target.factionId = player.factionId;
+    target.factionRank = 1;
+    await saveFaction(target);
+
+    const fName = FACTIONS[player.factionId].name;
+    player.outputChatBox(`!{#10b981}[Фракция] Вы приняли ${target.name} в ${fName}.`);
+    target.outputChatBox(`!{#10b981}[Фракция] ${player.name} принял вас в ${fName} (${getRankName(player.factionId, 1)}).`);
+});
+
+// /uninvite [id] — уволить из фракции (с 4 ранга)
+mp.events.addCommand('uninvite', async (player, fullText, idStr) => {
+    await rankConfigReady;
+    if (!player.factionId || player.factionRank < getManagementRank(player.factionId)) {
+        return player.outputChatBox('!{#ef4444}[Фракция] Увольнять могут только 4+ ранги.');
+    }
+    const target = mp.players.at(parseInt(idStr));
+    if (!target || target.factionId !== player.factionId) {
+        return player.outputChatBox('!{#ef4444}Игрок не состоит в вашей фракции.');
+    }
+
+    target.factionId = 0;
+    target.factionRank = 0;
+    await saveFaction(target);
+
+    player.outputChatBox(`!{#f59e0b}[Фракция] Вы уволили ${target.name}.`);
+    target.outputChatBox(`!{#ef4444}[Фракция] ${player.name} уволил вас из организации.`);
+});
+
+// /setrank [id] [ранг] — изменить ранг (с 4 ранга)
+mp.events.addCommand('setrank', async (player, fullText, idStr, rankStr) => {
+    await rankConfigReady;
+    if (!player.factionId || player.factionRank < getManagementRank(player.factionId)) {
+        return player.outputChatBox('!{#ef4444}[Фракция] Менять ранги могут только 4+ ранги.');
+    }
+    const target = mp.players.at(parseInt(idStr));
+    const rank = parseInt(rankStr);
+    const maxRank = FACTIONS[player.factionId].ranks.length;
+
+    if (!target || target.factionId !== player.factionId || isNaN(rank) || rank < 1 || rank > maxRank) {
+        return player.outputChatBox(`!{#ef4444}Использование: /setrank [id] [1-${maxRank}]`);
+    }
+
+    target.factionRank = rank;
+    await saveFaction(target);
+
+    const rName = getRankName(player.factionId, rank);
+    player.outputChatBox(`!{#10b981}[Фракция] Игроку ${target.name} выдан ранг: ${rName} (${rank}).`);
+    target.outputChatBox(`!{#10b981}[Фракция] Ваш новый ранг: ${rName} (${rank}).`);
+});
+
+// /f [текст] — рация фракции
+mp.events.addCommand('f', (player, fullText) => {
+    if (!player.factionId) return player.outputChatBox('!{#ef4444}Вы не состоите во фракции.');
+    if (!fullText) return player.outputChatBox('!{#ef4444}Использование: /f [сообщение]');
+
+    const f = FACTIONS[player.factionId];
+    const rName = getRankName(player.factionId, player.factionRank);
+    const msg = `!{${f.color}}[${f.name}] ${rName} ${player.name} [${player.id}]: !{#ffffff}${fullText}`;
+
+    mp.players.forEach((p) => {
+        if (p.factionId === player.factionId) {
+            p.outputChatBox(msg);
+        }
+    });
+});
+
+// /members — список сотрудников фракции онлайн
+mp.events.addCommand('members', (player) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    if (!player.factionId) return player.outputChatBox('!{#ef4444}Вы не состоите во фракции.');
+    const f = FACTIONS[player.factionId];
+    player.outputChatBox(`!{${f.color}}=== Сотрудники ${f.name} онлайн ===`);
+
+    mp.players.forEach((p) => {
+        if (p.factionId === player.factionId) {
+            player.outputChatBox(`!{#e2e8f0}- ${p.name} [${p.id}] | ${getRankName(p.factionId, p.factionRank)} (${p.factionRank})`);
+        }
+    });
+});
+
+// Служебный транспорт фракций
+const factionServiceVehicles = new Map();
+
+mp.events.addCommand('fveh', (player, fullText, idxStr) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    const factionId = Number(player.factionId || 0);
+    const f = FACTIONS[factionId];
+
+    if (!f) return player.outputChatBox('!{#ef4444}Вы не состоите во фракции.');
+
+    const idx = parseInt(idxStr, 10) - 1;
+    if (!Number.isInteger(idx) || idx < 0 || !f.vehicles[idx]) {
+        return player.outputChatBox(
+            `!{#ef4444}Использование: /fveh [1-${f.vehicles.length}] (${f.vehicles.join(', ')})`
+        );
+    }
+
+    let owned = factionServiceVehicles.get(player);
+    if (!owned) {
+        owned = new Set();
+        factionServiceVehicles.set(player, owned);
+    }
+
+    for (const veh of owned) {
+        if (mp.vehicles.exists(veh)) {
+            return player.outputChatBox('!{#f59e0b}Сначала уберите свой предыдущий служебный автомобиль.');
+        }
+    }
+
+    const pos = player.position;
+    const veh = mp.vehicles.new(
+        mp.joaat(f.vehicles[idx]),
+        new mp.Vector3(pos.x + 2, pos.y, pos.z),
+        {
+            heading: player.heading,
+            numberPlate: ('F' + factionId + player.id).slice(0, 8),
+            engine: false,
+            dimension: player.dimension
+        }
+    );
+
+    veh.setColorRGB(...f.vehColor, ...f.vehColor);
+    veh.factionId = factionId;
+    veh.factionOwnerId = player.id;
+    owned.add(veh);
+
+    player.outputChatBox(`!{${f.color}}[${f.name}] Служебный транспорт создан: ${f.vehicles[idx]}`);
+});
+
+mp.events.add('playerQuit', (player) => {
+    const owned = factionServiceVehicles.get(player);
+    if (!owned) return;
+
+    for (const veh of owned) {
+        try {
+            if (mp.vehicles.exists(veh)) veh.destroy();
+        } catch (e) {}
+    }
+
+    factionServiceVehicles.delete(player);
+});
+
+
+// ================= FACTION_RANK_EDITOR_CORE =================
+function getManagementRank(factionId) {
+    const faction = FACTIONS[Number(factionId)];
+    return faction ? Math.max(1, faction.ranks.length - 1) : 1;
+}
+
+async function saveRankConfig(factionId) {
+    const faction = FACTIONS[Number(factionId)];
+    if (!faction) throw new Error('Фракция не найдена.');
+    await db.query(
+        'INSERT INTO faction_rank_config (faction_id, ranks_json) VALUES (?, ?) ON DUPLICATE KEY UPDATE ranks_json = VALUES(ranks_json)',
+        [Number(factionId), JSON.stringify(faction.ranks)]
+    );
+}
+
+const rankConfigReady = (async () => {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS faction_rank_config (
+            faction_id INT NOT NULL PRIMARY KEY,
+            ranks_json TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+    `);
+
+    const [rows] = await db.query('SELECT faction_id, ranks_json FROM faction_rank_config');
+    const loaded = new Set();
+
+    for (const row of rows) {
+        const id = Number(row.faction_id);
+        if (!FACTIONS[id]) continue;
+
+        try {
+            const ranks = JSON.parse(row.ranks_json);
+            if (
+                Array.isArray(ranks) &&
+                ranks.length >= 1 &&
+                ranks.length <= 20 &&
+                ranks.every(name => typeof name === 'string' && name.trim().length > 0)
+            ) {
+                FACTIONS[id].ranks = ranks.map(name => name.trim());
+                loaded.add(id);
+            }
+        } catch (e) {
+            console.log('[FACTION RANKS] Invalid saved configuration for faction ' + id);
+        }
+    }
+
+    for (const id of Object.keys(FACTIONS)) {
+        const factionId = Number(id);
+        if (!loaded.has(factionId)) await saveRankConfig(factionId);
+    }
+
+    console.log('[FACTION RANKS] Configurations loaded.');
+})().catch(error => {
+    console.log('[FACTION RANKS] Loading error:', error);
+});
+
+async function manageRanks(action, factionId, rankIndex, value) {
+    await rankConfigReady;
+
+    const id = Number(factionId);
+    const faction = FACTIONS[id];
+    if (!faction) throw new Error('Фракция не найдена.');
+
+    const index = Number(rankIndex);
+    const name = String(value || '').trim();
+
+    if (action === 'add') {
+        if (faction.ranks.length >= 20) throw new Error('Максимум 20 рангов.');
+        if (name.length < 2 || name.length > 32) throw new Error('Название ранга: от 2 до 32 символов.');
+        faction.ranks.push(name);
+    } else if (action === 'rename') {
+        if (!Number.isInteger(index) || index < 0 || index >= faction.ranks.length) throw new Error('Выбери существующий ранг.');
+        if (name.length < 2 || name.length > 32) throw new Error('Название ранга: от 2 до 32 символов.');
+        faction.ranks[index] = name;
+    } else if (action === 'delete') {
+        if (!Number.isInteger(index) || index < 0 || index >= faction.ranks.length) throw new Error('Выбери существующий ранг.');
+        if (faction.ranks.length <= 1) throw new Error('Нельзя удалить последний ранг.');
+
+        const rankNumber = index + 1;
+        const [countRows] = await db.query(
+            'SELECT COUNT(*) AS total FROM accounts WHERE faction_id = ? AND faction_rank = ?',
+            [id, rankNumber]
+        );
+        if (Number(countRows[0].total) > 0) {
+            throw new Error('На этом ранге есть сотрудники. Сначала переведи их на другие ранги.');
+        }
+
+        await db.query(
+            'UPDATE accounts SET faction_rank = faction_rank - 1 WHERE faction_id = ? AND faction_rank > ?',
+            [id, rankNumber]
+        );
+
+        mp.players.forEach(player => {
+            if (Number(player.factionId) === id && Number(player.factionRank) > rankNumber) {
+                player.factionRank--;
+                player.setVariable('factionRank', player.factionRank);
+            }
+        });
+
+        faction.ranks.splice(index, 1);
+    } else if (action === 'up' || action === 'down') {
+        if (!Number.isInteger(index) || index < 0 || index >= faction.ranks.length) throw new Error('Выбери существующий ранг.');
+
+        const other = action === 'up' ? index - 1 : index + 1;
+        if (other < 0 || other >= faction.ranks.length) throw new Error('Ранг уже на границе списка.');
+
+        const firstRank = index + 1;
+        const secondRank = other + 1;
+
+        await db.query(
+            'UPDATE accounts SET faction_rank = CASE faction_rank WHEN ? THEN ? WHEN ? THEN ? ELSE faction_rank END WHERE faction_id = ? AND faction_rank IN (?, ?)',
+            [firstRank, secondRank, secondRank, firstRank, id, firstRank, secondRank]
+        );
+
+        mp.players.forEach(player => {
+            if (Number(player.factionId) !== id) return;
+            if (Number(player.factionRank) === firstRank) player.factionRank = secondRank;
+            else if (Number(player.factionRank) === secondRank) player.factionRank = firstRank;
+            player.setVariable('factionRank', player.factionRank);
+        });
+
+        const temp = faction.ranks[index];
+        faction.ranks[index] = faction.ranks[other];
+        faction.ranks[other] = temp;
+    } else {
+        throw new Error('Неизвестное действие редактора рангов.');
+    }
+
+    await saveRankConfig(id);
+    return faction.ranks;
+}
+// ================= END FACTION_RANK_EDITOR_CORE =================
+module.exports = { FACTIONS, getRankName, getManagementRank, manageRanks, ready: rankConfigReady };
+
+
+

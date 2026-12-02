@@ -1,0 +1,373 @@
+===== FILE: packages\rp_core\menu.js =====
+const { FACTIONS, getRankName } = require('./factions');
+const { changeMoney } = require('./economy');
+const { addItem } = require('./inventory');
+const db = require('./db');
+const support = require('./support');
+
+const PROMOCODES = {
+    START: { money: 5000, item: null, desc: '+$5,000 на счёт' },
+    BONUS: { money: 2500, item: 'medkit', desc: '+$2,500 и Аптечка' }
+};
+
+const SHOP_ITEMS = [
+    { key: 'burger', name: 'Бургер', icon: '🍔', price: 150, desc: 'Восстанавливает +25 HP' },
+    { key: 'water', name: 'Бутылка воды', icon: '💧', price: 80, desc: 'Восстанавливает +10 HP' },
+    { key: 'medkit', name: 'Аптечка', icon: '🩹', price: 500, desc: 'Полностью лечит до 100 HP' },
+    { key: 'armour', name: 'Лёгкий бронежилет', icon: '🦺', price: 1500, desc: 'Восстанавливает 100% брони' },
+    { key: 'repairkit', name: 'Ремкомплект', icon: '🔧', price: 800, desc: 'Чинит транспорт на месте' }
+];
+
+const ANIMATIONS = [
+    { id: 'sit', name: 'Сесть на землю', dict: 'anim@heists@fleeca_bank@ig_7_jetski_owner', anim: 'owner_idle', flag: 1 },
+    { id: 'dance', name: 'Танец', dict: 'anim@amb@nightclub@dancers@solomun_entourage@', anim: 'mi_dance_facedj_17_v1_female^1', flag: 1 },
+    { id: 'salute', name: 'Воинское приветствие', dict: 'anim@mp_player_intincarsalutestd@ds@', anim: 'idle_a', flag: 49 },
+    { id: 'handsup', name: 'Поднять руки', dict: 'missminuteman_1ig_2', anim: 'handsup_enter', flag: 50 },
+    { id: 'crossarms', name: 'Скрестить руки', dict: 'amb@world_human_hang_out_street@female_arms_crossed@base', anim: 'base', flag: 49 },
+    { id: 'pushups', name: 'Отжимания', dict: 'amb@world_human_push_ups@male@base', anim: 'base', flag: 1 },
+    { id: 'clap', name: 'Аплодисменты', dict: 'amb@world_human_cheering@male_a', anim: 'base', flag: 49 },
+    { id: 'facepalm', name: 'Фейспалм', dict: 'anim@mp_player_intupperface_palm', anim: 'idle_a', flag: 49 }
+];
+
+async function sendMenuData(player) {
+    if (!player.accountId) return;
+
+    if (!(await support.ready)) {
+        throw new Error('Support database tables are not ready');
+    }
+
+    const fac = FACTIONS[player.factionId];
+    const vehicles = [];
+    if (player.jobVeh && mp.vehicles.exists(player.jobVeh)) {
+        vehicles.push({ model: 'Rumpo (Служебный)', plate: player.jobVeh.numberPlate || 'DELIVERY', status: 'На линии' });
+    }
+    if (player.vehicle && player.vehicle !== player.jobVeh) {
+        vehicles.push({ model: 'Текущий транспорт', plate: player.vehicle.numberPlate || 'RENT', status: 'Вы за рулём' });
+    }
+
+    // Licenses data (placeholder - no DB table yet)
+    const licenses = [
+        { name: 'Категория A (Мото)', status: 'Есть', expires: '—' },
+        { name: 'Категория B (Легковые)', status: 'Есть', expires: '—' },
+        { name: 'Категория C (Грузовые)', status: 'Нет', expires: '—' },
+        { name: 'Категория D (Автобусы)', status: 'Нет', expires: '—' },
+        { name: 'Лицензия на оружие', status: player.getVariable('gunLicense') ? 'Есть' : 'Нет', expires: '—' },
+        { name: 'Пилотская лицензия', status: 'Нет', expires: '—' }
+    ];
+
+    // Factions data (placeholder)
+    const factions = [
+        { name: 'LSPD', type: 'state', rank: player.factionId === 1 ? getRankName(1, player.factionRank) : '—', members: 0 },
+        { name: 'EMS', type: 'state', rank: player.factionId === 2 ? getRankName(2, player.factionRank) : '—', members: 0 },
+        { name: 'Gov', type: 'state', rank: player.factionId === 3 ? getRankName(3, player.factionRank) : '—', members: 0 },
+        { name: 'Mafia', type: 'criminal', rank: player.factionId === 4 ? getRankName(4, player.factionRank) : '—', members: 0 },
+        { name: 'Ballas', type: 'criminal', rank: player.factionId === 5 ? getRankName(5, player.factionRank) : '—', members: 0 },
+        { name: 'Vagos', type: 'criminal', rank: player.factionId === 6 ? getRankName(6, player.factionRank) : '—', members: 0 }
+    ];
+
+    // Achievements data (placeholder)
+    const achievements = [
+        { title: 'Первый шаг', description: 'Сыграйте первый час на сервере', percent: 100, progress: 'Выполнено', reward: '5.000 $' },
+        { title: 'Новичок', description: 'Достигните 5 уровня', percent: 0, progress: '0 / 5', reward: '10.000 $' },
+        { title: 'Опытный', description: 'Достигните 15 уровня', percent: 0, progress: '0 / 15', reward: '25.000 $' },
+        { title: 'Ветеран', description: 'Достигните 30 уровня', percent: 0, progress: '0 / 30', reward: '50.000 $' },
+        { title: 'Богач', description: 'Накопите 1.000.000 $ на руках', percent: 0, progress: '0 / 1.000.000', reward: 'Золотой VIP (3 дн.)' },
+        { title: 'Коллекционер', description: 'Купите 10 личных автомобилей', percent: 0, progress: '0 / 10', reward: 'Гараж +5 слотов' },
+        { title: 'Дальнобойщик', description: 'Выполните 100 рейсов', percent: 0, progress: '0 / 100', reward: '20.000 $' },
+        { title: 'Механик', description: 'Почините 50 транспортов', percent: 0, progress: '0 / 50', reward: '15.000 $' }
+    ];
+
+    // Badges data (placeholder)
+    const badges = [
+        { name: 'Основатель', icon: '⭐', description: 'Играете с дня открытия', rarity: 'legendary' },
+        { name: 'Донатер', icon: '💎', description: 'Поддерживаете проект', rarity: 'epic' },
+        { name: 'Администратор', icon: '🛡', description: 'Член администрации', rarity: 'legendary' },
+        { name: 'Стример', icon: '🎥', description: 'Ведёте стримы сервера', rarity: 'rare' }
+    ];
+
+    // Quests/Tasks data (placeholder)
+    const tasks = [
+        { title: 'Ежедневный вход', description: 'Зайдите на сервер', progress: '0 / 1', reward: '2.000 $', type: 'daily' },
+        { title: 'Поработай час', description: 'Поработайте на любой работе 1 час', progress: '0 / 60 мин', reward: '5.000 $', type: 'daily' },
+        { title: 'Поеззь 50 км', description: 'Проедьте 50 км за за рулём', progress: '0 / 50 км', reward: '3.000 $', type: 'daily' },
+        { title: 'Недельный марафон', description: 'Зайдите на сервер 7 дней подряд', progress: '0 / 7', reward: '50.000 $', type: 'weekly' },
+        { title: 'Мастер работ', description: 'Достигните 10 ранга на любой работе', progress: '0 / 10', reward: '100.000 $', type: 'chain' }
+    ];
+
+    // Punishments history (placeholder)
+    const punishments = [];
+
+    // Ratings data (placeholder)
+    const ratings = [
+        { rank: 1, name: 'TopPlayer1', value: '1.500.000 $', type: 'money' },
+        { rank: 2, name: 'RichGuy', value: '1.200.000 $', type: 'money' },
+        { rank: 3, name: 'MoneyMaker', value: '950.000 $', type: 'money' }
+    ];
+
+    // Cases data (placeholder)
+    const cases = [
+        { name: 'Обычный кейс', price: '5.000 $', reward: 'Случайный предмет', chance: '100%' },
+        { name: 'Редкий кейс', price: '25.000 $', reward: 'Редкий предмет / авто', chance: '15%' },
+        { name: 'Эпический кейс', price: '100.000 $', reward: 'Эпический предмет / авто', chance: '5%' },
+        { name: 'Легендарный кейс', price: '500.000 $', reward: 'Легендарный автомобиль', chance: '1%' }
+    ];
+
+    // Promocodes data
+    const promoCode = `PK-${player.accountId.toString().padStart(6, '0')}`;
+    const activatedCodes = [];
+    const promoReferrals = [];
+    const promoTop = [];
+
+    // Rewards data (placeholder)
+    const rewards = [
+        { name: 'Ежедневная награда', description: 'Заходите каждый день', status: 'Доступно', reward: '1.000 $' },
+        { name: 'Недельная награда', description: 'Играйте 7 дней подряд', status: '0 / 7 дней', reward: '10.000 $' },
+        { name: 'Месячная награда', description: 'Играйте 30 дней в месяц', status: '0 / 30 дней', reward: '50.000 $' },
+        { name: 'VIP награда', description: 'Для обладателей VIP', status: 'Требуется VIP', reward: 'Специально' }
+    ];
+
+    // Warehouse data (placeholder)
+    const warehouse = [];
+
+    // Starter packs (placeholder)
+    const starterPacks = [
+        { name: 'Новичок', price: 'Бесплатно', contents: '5.000 $, Еда x5, Вода x5', available: true },
+        { name: 'Старт Премиум', price: '500 DP', contents: '50.000 $, Авто на выбор, VIP 7 дн.', available: false },
+        { name: 'Бизнесмен', price: '1.000 DP', contents: '200.000 $, Дом, Авто, VIP 30 дн.', available: false }
+    ];
+
+    // DP Items (placeholder)
+    const dpItems = [
+        { name: 'Gold VIP (30 дн.)', price: '500 DP', category: 'VIP', description: 'Золотой VIP на 30 дней' },
+        { name: 'Platinum VIP (30 дн.)', price: '1.500 DP', category: 'VIP', description: 'Платиновый VIP на 30 дней' },
+        { name: 'Diamond VIP (30 дн.)', price: '3.000 DP', category: 'VIP', description: 'Алмазный VIP на 30 дней' },
+        { name: 'Скин: Спецназ', price: '300 DP', category: 'Скины', description: 'Эксклюзивный скин' },
+        { name: 'Номер: VIP-001', price: '1.000 DP', category: 'Номера', description: 'Красивый номерной знак' },
+        { name: 'Дом: Вила на вине', price: '5.000 DP', category: 'Недвижимость', description: 'Элитная вилла' }
+    ];
+
+    // Updates (placeholder)
+    const updates = [
+        { date: '02.12.2026', version: '2.0.0', title: 'Большое обновление 2.0', changes: 'Новый HUD, чат, меню, автосалон, поддержка' },
+        { date: '15.11.2026', version: '1.5.3', title: 'Исправления и баланс', changes: 'Исправлены баги, перебаланс работ, новые скины' },
+        { date: '01.11.2026', version: '1.5.0', title: 'Обновление фракций', changes: 'Новые ранги, склад фракций, форма' }
+    ];
+
+    // Help/Guide (placeholder)
+    const help = [
+        { title: 'Как начать играть', content: '1. Зайдите на сервер\n2. Пройдите регистрацию\n3. Выберите скин\n4. Откройте меню (M) и изучите разделы\n5. Начните с работ курьера или сборщика' },
+        { title: 'Как заработать деньги', content: 'Работы: Курьер, Дальнобойщик, Механик, Фермер, Инкассатор\nБизнес: Покупка бизнесов, торговля\nДонат: Покупка DP за реальные деньги' },
+        { title: 'Как получить права', content: '1. Зайдите в здание Правительства (GPS)\n2. Оплатите экзамен\n3. Пройдите тест и вождение\n4. Получите категорию B' },
+        { title: 'Как купить машину', content: '1. Откройте меню (M) → Магазин → Автосалон\n2. Выберите автомобиль\n3. Оплатите наличными или картой\n4. Авто появится в гараже' },
+        { title: 'Голосовой чат', content: 'Нажмите N для Push-to-Talk\nНастройте громкость в M → Настройки → Управление → Голосовой чат' }
+    ];
+
+    // FAQ (placeholder)
+    const faq = [
+        { question: 'Как сменить пароль?', answer: 'В меню (M) → Аккаунт → Смена пароля. Или на форуме в профиле.' },
+        { question: 'Потерял доступ к почте', answer: 'Напишите в поддержку (M → Поддержка) с доказательством владения аккаунтом.' },
+        { question: 'Как вступить в фракцию?', answer: 'Подайте заявку на форуме в разделе фракций или найдите рекрутера в игре.' },
+        { question: 'Мой автомобиль пропал', answer: 'Проверьте гараж (M → Профиль → Транспорт). Если нет — напишите в поддержку.' },
+        { question: 'Как пополнить баланс?', answer: 'M → Магазин → Пополнить счёт. Оплата через донат-систему проекта.' },
+        { question: 'Забанили не за что', answer: 'Подайте апелляцию на форуме в разделе "Жалобы на администрацию".' },
+        { question: 'Как установить скин?', answer: 'M → Внешний вид → Персонаж. Доступные скины зависят от пола и VIP.' },
+        { question: 'Не работает голосовой чат', answer: 'Проверьте настройки (M → Настройки → Управление → Голосовой чат), обновите драйверы звука.' }
+    ];
+
+    // Account security (placeholder)
+    const trustedDevices = [];
+    const loginHistory = [];
+    const twoFactorEnabled = false;
+    const backupCodesCount = 0;
+    const failedLogins30d = 0;
+    const forumLinked = false;
+    const forumName = 'Не привязан';
+
+    // Support data - fetch player's tickets
+    let supportTickets = [];
+    try {
+        const [tickets] = await db.query(
+            `SELECT id, category, priority, subject, status, assigned_admin_name, created_at, updated_at, closed_at
+             FROM support_tickets
+             WHERE account_id = ?
+             ORDER BY
+                 CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'waiting_player' THEN 2 ELSE 3 END,
+                 created_at DESC
+             LIMIT 10`,
+            [player.accountId]
+        );
+        for (const ticket of tickets) {
+            const [msgCount] = await db.query(
+                'SELECT COUNT(*) as cnt FROM support_messages WHERE ticket_id = ?',
+                [ticket.id]
+            );
+            ticket.messageCount = msgCount[0].cnt;
+        }
+        supportTickets = tickets;
+    } catch (e) {
+        console.error('[MENU] Support tickets fetch error:', e);
+    }
+
+    const data = {
+        name: player.name,
+        staticId: player.accountId,
+        id: player.id,
+        money: player.getVariable('money') || 0,
+        bank: player.getVariable('bank') || 0,
+        hp: Math.round(player.health),
+        armour: Math.round(player.armour),
+        faction: fac ? fac.name : 'Безработный',
+        rank: fac ? getRankName(player.factionId, player.factionRank) : 'Гражданин',
+        adminLevel: player.adminLevel || 0,
+        vehicles,
+        properties: [],
+        shop: SHOP_ITEMS,
+        animations: ANIMATIONS.map(a => ({ id: a.id, name: a.name })),
+        skills: [
+            { title: 'Выносливость', rankText: '100%', cur: 100, max: 100 },
+            { title: 'Сила', rankText: '25%', cur: 25, max: 100 },
+            { title: 'Дыхание', rankText: '40%', cur: 40, max: 100 },
+            { title: 'Вождение', rankText: '100%', cur: 100, max: 100 },
+            { title: 'Стрельба', rankText: '62%', cur: 62, max: 100 },
+            { title: 'Курьер доставки', rankText: '1 ранг', cur: 0, max: 100 },
+            { title: 'Дальнобойщик', rankText: '1 ранг', cur: 0, max: 500 },
+            { title: 'Механик', rankText: '1 ранг', cur: 0, max: 100 },
+            { title: 'Инкассатор', rankText: '1 ранг', cur: 0, max: 120 },
+            { title: 'Фермер', rankText: '1 ранг', cur: 0, max: 450 }
+        ],
+        // Extended data for menu pages
+        licenses,
+        factions,
+        achievements,
+        badges,
+        tasks,
+        quests: tasks,
+        punishments,
+        ratings,
+        cases,
+        promoCode,
+        activatedCodes,
+        promoReferrals,
+        promoTop,
+        promoInvited: 0,
+        promoFriendReward: '5.000 $',
+        promoOwnerReward: '10.000 $',
+        rewards,
+        warehouse,
+        starterPacks,
+        dpItems,
+        updates,
+        help,
+        faq,
+        trustedDevices,
+        loginHistory,
+        twoFactorEnabled,
+        backupCodesCount,
+        failedLogins30d,
+        forumLinked,
+        forumName,
+        supportTickets
+    };
+
+    player.call('client:setMenuData', [JSON.stringify(data)]);
+}
+
+mp.events.add('server:getMenuData', (player) => sendMenuData(player));
+
+// Промокоды
+mp.events.add('server:redeemPromo', async (player, rawCode) => {
+    if (!player.accountId || !rawCode) return;
+    const code = rawCode.trim().toUpperCase();
+    const promo = PROMOCODES[code];
+
+    if (!promo) {
+        return player.call('client:menuNotify', ['error', `Промокод "${code}" не найден.`]);
+    }
+
+    if (!player.usedPromos) player.usedPromos = new Set();
+    if (player.usedPromos.has(code)) {
+        return player.call('client:menuNotify', ['error', 'Вы уже активировали этот промокод.']);
+    }
+
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS player_promo_redemptions (
+            account_id BIGINT UNSIGNED NOT NULL,
+            promo_code VARCHAR(32) NOT NULL,
+            redeemed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (account_id, promo_code)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    const [promoClaim] = await db.query(
+        'INSERT IGNORE INTO player_promo_redemptions (account_id, promo_code) VALUES (?, ?)',
+        [player.accountId, code]
+    );
+
+    if (!promoClaim || Number(promoClaim.affectedRows) !== 1) {
+        return player.call('client:menuNotify', ['error', 'Вы уже активировали этот промокод.']);
+    }
+
+    player.usedPromos.add(code);
+    if (promo.money) await changeMoney(player, promo.money);
+    if (promo.item) await addItem(player, promo.item, 1);
+
+    player.call('client:menuNotify', ['ok', `Промокод ${code} активирован: ${promo.desc}`]);
+    sendMenuData(player);
+});
+
+// Покупка в магазине
+mp.events.add('server:buyShopItem', async (player, itemKey) => {
+    if (!player.accountId) return;
+
+    if (!(await support.ready)) {
+        throw new Error('Support database tables are not ready');
+    }
+    const item = SHOP_ITEMS.find(i => i.key === itemKey);
+    if (!item) return;
+
+    const money = player.getVariable('money') || 0;
+    if (money < item.price) {
+        return player.call('client:menuNotify', ['error', `Недостаточно средств (нужно $${item.price}).`]);
+    }
+
+    await changeMoney(player, -item.price);
+    await addItem(player, item.key, 1);
+    player.call('client:menuNotify', ['ok', `Куплено: ${item.name} (-$${item.price}). Предмет в инвентаре.`]);
+    sendMenuData(player);
+});
+
+// Анимации
+mp.events.add('server:playAnim', (player, animId) => {
+    const a = ANIMATIONS.find(x => x.id === animId);
+    if (!a || player.vehicle) return;
+    player.playAnimation(a.dict, a.anim, 1, a.flag);
+    player.call('client:menuNotify', ['ok', `Анимация: ${a.name}`]);
+});
+
+mp.events.add('server:stopAnim', (player) => {
+    player.stopAnimation();
+    player.call('client:menuNotify', ['ok', 'Анимация остановлена.']);
+});
+
+// Обращения (репорт)
+mp.events.add('server:sendReport', (player, text) => {
+    if (!player.accountId || !text || typeof text !== 'string' || text.trim().length < 5) return;
+
+    const cleanText = text.trim().slice(0, 1000);
+    mp.events.call('server:admin:storeReport', player, cleanText);
+
+    let adminsOnline = 0;
+    mp.players.forEach((p) => {
+        if (p.adminLevel && p.adminLevel >= 1) {
+            p.outputChatBox(`!{#f59e0b}[РЕПОРТ] От ${player.name} [${player.id}]: !{#ffffff}${cleanText}`);
+            adminsOnline++;
+        }
+    });
+
+    const msg = adminsOnline > 0
+        ? 'Обращение отправлено администрации!'
+        : 'Обращение записано (администраторов сейчас нет в сети).';
+    player.call('client:menuNotify', ['ok', msg]);
+});
+// Craft menu disabled.
+

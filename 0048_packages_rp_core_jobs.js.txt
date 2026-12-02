@@ -1,0 +1,109 @@
+===== FILE: packages\rp_core\jobs.js =====
+const { changeMoney } = require('./economy');
+
+// Точка устройства на работу (прямо рядом со спавном в аэропорту)
+const JOB_START_POS = new mp.Vector3(-1026.5, -2733.5, 20.1);
+const VEH_SPAWN_POS = new mp.Vector3(-1018.5, -2738.0, 20.1);
+
+// Точки доставки по Лос-Сантосу
+const DELIVERY_POINTS = [
+    new mp.Vector3(-710.5, -2215.2, 5.9),
+    new mp.Vector3(-254.1, -2030.4, 29.9),
+    new mp.Vector3(24.5, -1347.2, 29.3),
+    new mp.Vector3(256.8, -1018.5, 29.3),
+    new mp.Vector3(-48.2, -1757.8, 29.4),
+    new mp.Vector3(-707.4, -914.5, 19.2),
+    new mp.Vector3(374.1, 326.8, 103.5),
+    new mp.Vector3(-1222.5, -906.8, 12.3)
+];
+
+// Создаём блип на карте и зелёный маркер устройства
+mp.blips.new(477, JOB_START_POS, {
+    name: 'Работа: Курьер доставки',
+    color: 2,
+    shortRange: false 
+});
+
+mp.markers.new(1, new mp.Vector3(JOB_START_POS.x, JOB_START_POS.y, JOB_START_POS.z - 1.0), 1.5, {
+    color: [16, 185, 129, 160],
+    visible: false
+});
+
+mp.labels.new('~g~Работа курьера~n~~w~Нажмите ~g~E~w~ чтобы начать / закончить', new mp.Vector3(JOB_START_POS.x, JOB_START_POS.y, JOB_START_POS.z + 0.5), {
+    los: true,
+    font: 4,
+    drawDistance: 15
+});
+
+function giveNextCheckpoint(player) {
+    const point = DELIVERY_POINTS[Math.floor(Math.random() * DELIVERY_POINTS.length)];
+    player.jobPoint = point;
+    player.call('client:setJobCheckpoint', [point.x, point.y, point.z]);
+}
+
+function stopWork(player, notify = true) {
+    player.isWorking = false;
+    player.jobPoint = null;
+    if (player.jobVeh && mp.vehicles.exists(player.jobVeh)) {
+        player.jobVeh.destroy();
+    }
+    player.jobVeh = null;
+    player.call('client:clearJobCheckpoint');
+
+    if (notify) {
+        player.outputChatBox('!{#f59e0b}[Работа] Вы завершили смену курьера.');
+    }
+}
+
+// Игрок нажал E — проверяем, стоит ли он на маркере работы
+mp.events.add('server:jobInteract', (player) => {
+    if (!player.accountId) return;
+    if (player.dist(JOB_START_POS) > 2.5) return;
+
+    if (player.isWorking) {
+        return stopWork(player, true);
+    }
+
+    player.isWorking = true;
+    const veh = mp.vehicles.new(mp.joaat('rumpo'), VEH_SPAWN_POS, {
+        heading: 240,
+        numberPlate: 'DELIVERY',
+        engine: true
+    });
+    veh.setColorRGB(16, 185, 129, 255, 255, 255);
+    player.jobVeh = veh;
+    player.putIntoVehicle(veh, 0);
+
+    player.outputChatBox('!{#10b981}[Работа] Вы устроились курьером! Едьте по зелёному маршруту GPS.');
+    giveNextCheckpoint(player);
+});
+
+// Игрок заехал на чекпоинт доставки
+mp.events.add('server:jobCheckpointReached', async (player) => {
+    if (!player.isWorking || !player.jobPoint) return;
+    if (player.dist(player.jobPoint) > 8.0) return;
+
+    if (!player.vehicle || player.vehicle !== player.jobVeh) {
+        return player.outputChatBox('!{#ef4444}[Работа] Вы должны быть в служебном фургоне!');
+    }
+
+    const salary = Math.floor(Math.random() * (650 - 350 + 1)) + 350;
+    await changeMoney(player, salary);
+    player.outputChatBox(`!{#10b981}[Работа] Заказ доставлен! Вы получили +$${salary}. Едьте на следующую точку.`);
+
+    giveNextCheckpoint(player);
+});
+
+// Команда на случай, если захочется уволиться вдали от базы
+mp.events.addCommand('stopwork', (player) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    if (!player.isWorking) return player.outputChatBox('!{#ef4444}[Работа] Вы сейчас не работаете.');
+    stopWork(player, true);
+});
+
+// Удаляем служебную машину при выходе игрока с сервера
+mp.events.add('playerQuit', (player) => {
+    if (player.jobVeh && mp.vehicles.exists(player.jobVeh)) {
+        player.jobVeh.destroy();
+    }
+});

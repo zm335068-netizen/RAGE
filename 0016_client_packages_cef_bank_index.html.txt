@@ -1,0 +1,273 @@
+===== FILE: client_packages\cef\bank\index.html =====
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plitkoklad ATM</title>
+<link rel="stylesheet" href="fonts/SFPro/stylesheet.css">
+<link rel="stylesheet" href="css/main.css">
+<style>
+* { box-sizing: border-box; }
+html, body {
+    width: 100%; height: 100%; margin: 0; padding: 0;
+    overflow: hidden; background: transparent;
+    font-family: "SF Pro Display", sans-serif;
+    user-select: none;
+}
+button, input { font-family: inherit; }
+.blockmenu, .btnopp { cursor: pointer; }
+.blockmenu p { pointer-events: none; }
+.blockmenu.disabled { opacity: .35; cursor: default; }
+.blockmenu.active { background: rgba(255,255,255,.07) !important; }
+.blockmenu.active p { color: #fff !important; }
+.atm-inputs { display:flex; flex-direction:column; gap:1vh; margin-top:1.2vh; }
+.atm-inputs input {
+    width:31.6667vh; height:5vh; padding:0 1vh;
+    background:rgba(0,0,0,.2); border:1px solid rgba(255,255,255,.08);
+    outline:none; color:#fff; text-align:center;
+    font-size:2vh; font-weight:600; letter-spacing:.06vh;
+}
+.atm-inputs input:focus { border-color:rgba(255,255,255,.45); }
+.atm-inputs input::placeholder { color:rgba(255,255,255,.35); }
+.atm-message {
+    min-height:2vh; margin-top:1.3vh; text-align:center;
+    font-size:1.25vh; color:rgba(255,255,255,.6);
+}
+.atm-message.ok { color:#7de0a5; }
+.atm-message.error { color:#ff8585; }
+.atmopp .atmbtn .btnopp { cursor:pointer; }
+.atmopp .atmbtn .btnopp p { pointer-events:none; }
+.atmopp .atmbtn .btnopp:active { opacity:.7; }
+.rightmenu .infomeun .cardatm { position:relative; }
+.card-holder {
+    color:#fff; font-size:1.05vh; margin-top:.5vh;
+    max-width:18vh; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.atm-logo {
+    position:absolute; top:1vh; left:1.2vh;
+    width:3vh; height:3vh; object-fit:contain;
+}
+.atm-version {
+    position:absolute; bottom:.8vh; right:1vh;
+    color:rgba(255,255,255,.5); font-size:.8vh;
+}
+</style>
+</head>
+<body>
+<div class="atmhaxzer">
+    <div class="atmmenu" id="atmMenu">
+        <div class="leftmenu" id="leftMenu">
+            <div class="blockmenu" onclick="selectAction(0)"><p>Пополнить счёт</p></div>
+            <div class="blockmenu" onclick="selectAction(1)"><p>Снять наличные</p></div>
+            <div class="blockmenu disabled" onclick="selectAction(2)"><p>Пополнить счёт дома</p></div>
+            <div class="blockmenu disabled" onclick="selectAction(3)"><p>Пополнить счёт бизнеса</p></div>
+            <div class="blockmenu" onclick="selectAction(4)"><p>Перевести</p></div>
+            <div class="blockmenu" onclick="closeATM()"><p>Выйти</p></div>
+        </div>
+
+        <div class="rightmenu" id="rightMenu">
+            <h1>Банкомат №43</h1>
+            <div class="infomeun">
+                <p>Владелец счёта:</p>
+                <span id="holder">Игрок</span>
+            </div>
+            <div class="infomeun">
+                <p>Баланс счёта:</p>
+                <span id="sideBalance">$ 0</span>
+            </div>
+            <div class="infomeun">
+                <p>Ваша карта:</p>
+                <div class="cardatm">
+                    <img class="atm-logo" src="images/atm-logo.svg">
+                    <h1>STANDART</h1>
+                    <p id="cardNumber">4276 •••• •••• 0000</p>
+                    <div class="dopinfo">
+                        <p>12/30</p>
+                        <img src="images/card.svg" style="width:2.6852vh;height:2.6852vh">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="atmopp" id="operation" style="display:none">
+            <h1 id="operationTitle">Пополнить счёт</h1>
+            <div class="balanccard">
+                <p>Баланс счёта:</p>
+                <span id="operationBalance">$ 0</span>
+            </div>
+            <div class="inputmoney">
+                <p id="inputLabel">Введите сумму</p>
+                <div class="atm-inputs" id="inputFields">
+                    <input id="amountInput" type="text" inputmode="numeric"
+                        maxlength="8" placeholder="000" autocomplete="off">
+                </div>
+            </div>
+            <div class="atm-message" id="message"></div>
+            <div class="atmbtn">
+                <div class="btnopp" onclick="submitOperation()"><p>Выполнить</p></div>
+                <div class="btnopp" onclick="showMenu()"><p>Вернуться назад</p></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    let bankData = {
+        name: 'Игрок',
+        card: '4276 •••• •••• 0000',
+        cash: 0,
+        bank: 0
+    };
+
+    let currentAction = -1;
+
+    const $ = id => document.getElementById(id);
+    const money = value => Number(value || 0).toLocaleString('ru-RU');
+
+    function trigger(event, ...args) {
+        if (typeof mp !== 'undefined' && mp.trigger) {
+            mp.trigger(event, ...args);
+        }
+    }
+
+    function showMessage(text, type) {
+        const el = $('message');
+        el.textContent = text || '';
+        el.className = 'atm-message ' + (type || '');
+    }
+
+    function refreshBalances() {
+        $('holder').textContent = bankData.name || 'Игрок';
+        $('sideBalance').textContent = '$ ' + money(bankData.bank);
+        $('operationBalance').textContent = '$ ' + money(bankData.bank);
+        $('cardNumber').textContent = bankData.card || '4276 •••• •••• 0000';
+    }
+
+    window.updateBank = function (data) {
+        if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (_) { return; }
+        }
+        if (!data) return;
+
+        bankData = Object.assign({}, bankData, data);
+        refreshBalances();
+
+        if (data.notifyMsg) {
+            showMessage(data.notifyMsg, data.notifyType || '');
+        }
+    };
+
+    function clearActive() {
+        document.querySelectorAll('.blockmenu').forEach(el => el.classList.remove('active'));
+    }
+
+    window.showMenu = function () {
+        currentAction = -1;
+        $('leftMenu').style.display = 'flex';
+        $('rightMenu').style.display = 'flex';
+        $('operation').style.display = 'none';
+        clearActive();
+        showMessage('', '');
+    };
+
+    window.selectAction = function (index) {
+        if (index === 5) return closeATM();
+
+        if (index === 2 || index === 3) {
+            showMessage('Эта функция пока недоступна.', 'error');
+            return;
+        }
+
+        currentAction = index;
+        clearActive();
+
+        const items = document.querySelectorAll('.blockmenu');
+        if (items[index]) items[index].classList.add('active');
+
+        $('leftMenu').style.display = 'none';
+        $('rightMenu').style.display = 'none';
+        $('operation').style.display = 'flex';
+
+        const fields = $('inputFields');
+        fields.innerHTML = '';
+
+        if (index === 0) {
+            $('operationTitle').textContent = 'Пополнение счёта';
+            $('inputLabel').textContent = 'Сумма пополнения';
+            fields.innerHTML = '<input id="amountInput" type="text" inputmode="numeric" maxlength="8" placeholder="Введите сумму" autocomplete="off">';
+        } else if (index === 1) {
+            $('operationTitle').textContent = 'Снятие наличных';
+            $('inputLabel').textContent = 'Сумма снятия';
+            fields.innerHTML = '<input id="amountInput" type="text" inputmode="numeric" maxlength="8" placeholder="Введите сумму" autocomplete="off">';
+        } else if (index === 4) {
+            $('operationTitle').textContent = 'Перевод средств';
+            $('inputLabel').textContent = 'ID игрока и сумма перевода';
+            fields.innerHTML =
+                '<input id="targetInput" type="text" inputmode="numeric" maxlength="6" placeholder="ID игрока" autocomplete="off">' +
+                '<input id="amountInput" type="text" inputmode="numeric" maxlength="8" placeholder="Сумма перевода" autocomplete="off">';
+        }
+
+        refreshBalances();
+        showMessage('', '');
+        const first = fields.querySelector('input');
+        if (first) first.focus();
+    };
+
+    function readNumber(id) {
+        const input = $(id);
+        if (!input) return 0;
+        input.value = input.value.replace(/\D/g, '');
+        return Number(input.value);
+    }
+
+    window.submitOperation = function () {
+        const amount = readNumber('amountInput');
+
+        if (!Number.isSafeInteger(amount) || amount <= 0) {
+            showMessage('Введите корректную сумму.', 'error');
+            return;
+        }
+
+        if (currentAction === 0) {
+            trigger('cef:bankDeposit', String(amount));
+            showMessage('Запрос на пополнение отправлен.', '');
+        } else if (currentAction === 1) {
+            trigger('cef:bankWithdraw', String(amount));
+            showMessage('Запрос на снятие отправлен.', '');
+        } else if (currentAction === 4) {
+            const targetId = readNumber('targetInput');
+            if (!Number.isSafeInteger(targetId) || targetId <= 0) {
+                showMessage('Введите корректный ID игрока.', 'error');
+                return;
+            }
+            trigger('cef:bankTransfer', String(targetId), String(amount));
+            showMessage('Запрос на перевод отправлен.', '');
+        }
+    };
+
+    window.closeATM = function () {
+        trigger('cef:closeBank');
+    };
+
+    document.addEventListener('input', function (event) {
+        if (event.target && event.target.tagName === 'INPUT') {
+            event.target.value = event.target.value.replace(/\D/g, '');
+        }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeATM();
+        }
+    });
+
+    refreshBalances();
+})();
+</script>
+</body>
+</html>

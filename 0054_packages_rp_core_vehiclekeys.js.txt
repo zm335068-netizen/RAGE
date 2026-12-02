@@ -1,0 +1,59 @@
+===== FILE: packages\rp_core\vehiclekeys.js =====
+const db = require('./db');
+const { syncInventory } = require('./inventory');
+const crypto = require('crypto');
+
+const KEY_POINT = new mp.Vector3(-45.5, -1104.2, 26.4);
+
+function atKeyPoint(player) {
+    return player.accountId &&
+        Number(player.dimension || 0) === 0 &&
+        player.dist(KEY_POINT) <= 4.0;
+}
+
+mp.events.add('server:vehicleKeys:open', async player => {
+    try {
+        if (!atKeyPoint(player)) return;
+
+        const [cars] = await db.query(
+            'SELECT id,name,model,plate FROM vehicles WHERE account_id = ? ORDER BY id DESC',
+            [player.accountId]
+        );
+
+        player.call('client:vehicleKeys:show', [JSON.stringify(cars)]);
+    } catch (e) {
+        console.error('[VehicleKeys] open:', e.message);
+        player.outputChatBox('!{#ef4444}[Авто] Не удалось загрузить список автомобилей.');
+    }
+});
+
+mp.events.add('server:vehicleKeys:craft', async (player, vehicleId) => {
+    try {
+        if (!atKeyPoint(player)) return;
+        const id = Number(vehicleId);
+        if (!Number.isSafeInteger(id) || id < 1) return;
+
+        const [cars] = await db.query(
+            'SELECT id,name,plate FROM vehicles WHERE id = ? AND account_id = ? LIMIT 1',
+            [id, player.accountId]
+        );
+        if (!cars.length) {
+            return player.outputChatBox('!{#ef4444}[Авто] Этот автомобиль вам не принадлежит.');
+        }
+
+        const serial = crypto.randomBytes(5).toString('hex');
+        const itemKey = `vehicle_key_${id}_${serial}`;
+
+        await db.query(
+            'INSERT INTO inventory (account_id,item_key,amount) VALUES (?,?,1)',
+            [player.accountId, itemKey]
+        );
+
+        await syncInventory(player);
+        player.outputChatBox(`!{#10b981}[Авто] Изготовлен дубликат ключа: ${cars[0].name}.`);
+        player.call('client:vehicleKeys:crafted');
+    } catch (e) {
+        console.error('[VehicleKeys] craft:', e.message);
+        player.outputChatBox('!{#ef4444}[Авто] Не удалось изготовить дубликат.');
+    }
+});

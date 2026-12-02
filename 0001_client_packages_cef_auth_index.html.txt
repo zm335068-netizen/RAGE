@@ -1,0 +1,943 @@
+===== FILE: client_packages\cef\auth\index.html =====
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plitkoklad RP — Авторизация</title>
+
+    <style>
+        :root {
+            --bg: #080a12;
+            --panel: rgba(17, 20, 34, 0.94);
+            --purple: #9870ff;
+            --purple-light: #b69aff;
+            --text: #f4f2fb;
+            --muted: #898ba2;
+            --border: rgba(255,255,255,.09);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: Arial, Helvetica, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+        }
+
+        body {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+        }
+
+        button, input {
+            font: inherit;
+        }
+
+        button {
+            border: 0;
+        }
+
+        .background {
+            position: fixed;
+            inset: 0;
+            overflow: hidden;
+            background:
+                radial-gradient(ellipse at 18% 20%, rgba(108, 72, 190, .20), transparent 38%),
+                radial-gradient(ellipse at 85% 80%, rgba(48, 80, 160, .16), transparent 38%),
+                linear-gradient(135deg, #090a13 0%, #101020 48%, #090b14 100%);
+        }
+
+        .background {
+    background-image:
+        linear-gradient(90deg, rgba(5,5,14,.18), rgba(7,6,16,.30)),
+        url("reference/login.png");
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+body.register-mode .background {
+    background-image:
+        linear-gradient(90deg, rgba(5,5,14,.18), rgba(7,6,16,.30)),
+        url("reference/register.png");
+}
+.background::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            opacity: .16;
+            background-image:
+                linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+            background-size: 55px 55px;
+            mask-image: linear-gradient(to bottom, black, transparent 90%);
+        }
+
+        .glow {
+            position: absolute;
+            width: 480px;
+            height: 480px;
+            border-radius: 50%;
+            filter: blur(110px);
+            opacity: .17;
+            pointer-events: none;
+        }
+
+        .glow.one {
+            background: #7549d8;
+            left: -180px;
+            top: -190px;
+        }
+
+        .glow.two {
+            background: #3156b8;
+            right: -200px;
+            bottom: -220px;
+        }
+
+        .layout {
+            position: relative;
+            z-index: 1;
+            width: min(1120px, 92vw);
+            min-height: 620px;
+            display: grid;
+            grid-template-columns: 1fr 440px;
+            align-items: center;
+            gap: 65px;
+            animation: appear .7s ease both;
+        }
+
+        @keyframes appear {
+            from {
+                opacity: 0;
+                transform: translateY(18px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .intro {
+            padding: 20px 0;
+            transform: translateY(-60px);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            margin-bottom: 65px;
+        }
+
+        .brand-mark {
+            width: 54px;
+            height: 54px;
+            display: grid;
+            place-items: center;
+            border-radius: 16px;
+            color: white;
+            font-size: 23px;
+            font-weight: 900;
+            background: linear-gradient(145deg, #a27bff, #6544c7);
+            box-shadow: 0 8px 35px rgba(130, 88, 230, .32);
+        }
+
+        .brand-name {
+            font-size: 19px;
+            font-weight: 800;
+            letter-spacing: 2px;
+        }
+
+        .brand-caption {
+            margin-top: 5px;
+            color: var(--muted);
+            font-size: 10px;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+        }
+
+        .intro-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            padding: 9px 13px;
+            margin-bottom: 25px;
+            border: 1px solid rgba(164, 132, 255, .22);
+            border-radius: 30px;
+            background: rgba(137, 100, 220, .08);
+            color: #c5b2ff;
+            font-size: 11px;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+        }
+
+        .intro-label span {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #a78aff;
+            box-shadow: 0 0 12px #a78aff;
+        }
+
+        .intro h1 {
+            max-width: 550px;
+            font-size: clamp(38px, 4.5vw, 61px);
+            line-height: 1.08;
+            letter-spacing: -2px;
+            font-weight: 800;
+        }
+
+        .intro h1 strong {
+            color: var(--purple-light);
+            font-weight: 800;
+        }
+
+        .intro-description { display: none; }
+
+        .intro-line {
+            width: 58px;
+            height: 3px;
+            margin-top: 34px;
+            border-radius: 5px;
+            background: linear-gradient(90deg, #a98aff, transparent);
+        }
+
+        .auth-card {
+            width: 100%;
+            padding: 38px;
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            background: var(--panel);
+            box-shadow:
+                0 25px 90px rgba(0,0,0,.42),
+                inset 0 1px 0 rgba(255,255,255,.035);
+            backdrop-filter: blur(20px);
+        }
+
+        .card-top {
+            margin-bottom: 27px;
+        }
+
+        .card-kicker {
+            color: var(--purple-light);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            margin-bottom: 12px;
+        }
+
+        .card-title {
+            font-size: 27px;
+            font-weight: 750;
+            letter-spacing: -.7px;
+        }
+
+        .card-subtitle {
+            margin-top: 9px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px;
+            padding: 5px;
+            margin-bottom: 27px;
+            border: 1px solid rgba(255,255,255,.045);
+            border-radius: 10px;
+            background: rgba(0,0,0,.2);
+        }
+
+        .tab {
+            height: 39px;
+            border-radius: 7px;
+            background: transparent;
+            color: #85869a;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: .2s ease;
+        }
+
+        .tab:hover {
+            color: white;
+        }
+
+        .tab.active {
+            color: white;
+            background: linear-gradient(110deg, #7955d0, #9870e9);
+            box-shadow: 0 4px 15px rgba(125, 83, 211, .22);
+        }
+
+        .form {
+            display: none;
+            animation: formIn .25s ease both;
+        }
+
+        .form.active {
+            display: block;
+        }
+
+        @keyframes formIn {
+            from {
+                opacity: 0;
+                transform: translateY(7px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .field {
+            margin-bottom: 17px;
+        }
+
+        .field label {
+            display: block;
+            margin-bottom: 9px;
+            color: #c6c5d3;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .3px;
+        }
+
+        .input-wrap {
+            position: relative;
+        }
+
+        .field input {
+            width: 100%;
+            height: 48px;
+            padding: 0 15px;
+            outline: none;
+            border: 1px solid rgba(255,255,255,.09);
+            border-radius: 9px;
+            background: rgba(5,7,15,.55);
+            color: white;
+            font-size: 13px;
+            user-select: text;
+            transition: border-color .2s, background .2s, box-shadow .2s;
+        }
+
+        .field input::placeholder {
+            color: #626477;
+        }
+
+        .field input:hover {
+            border-color: rgba(174,145,255,.28);
+        }
+
+        .field input:focus {
+            border-color: rgba(169,135,255,.8);
+            background: rgba(15,12,29,.85);
+            box-shadow: 0 0 0 3px rgba(144,105,230,.12);
+        }
+
+        .password-input {
+            padding-right: 65px !important;
+        }
+
+        .password-toggle {
+            position: absolute;
+            top: 0;
+            right: 0;
+            height: 48px;
+            padding: 0 14px;
+            background: transparent;
+            color: #9292a8;
+            font-size: 10px;
+            cursor: pointer;
+        }
+
+        .password-toggle:hover {
+            color: white;
+        }
+
+        .form-options {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: 1px 0 22px;
+        }
+
+        .remember {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: #a0a1b3;
+            font-size: 11px;
+            cursor: pointer;
+        }
+
+        .remember input {
+            width: 14px;
+            height: 14px;
+            accent-color: #9870ff;
+            cursor: pointer;
+        }
+
+        .submit-button {
+            position: relative;
+            width: 100%;
+            height: 49px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            border-radius: 9px;
+            background: linear-gradient(105deg, #7651cc, #9a72ec);
+            color: white;
+            font-size: 12px;
+            font-weight: 800;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            cursor: pointer;
+            box-shadow: 0 8px 25px rgba(120, 78, 208, .22);
+            transition: transform .2s, box-shadow .2s, filter .2s;
+        }
+
+        .submit-button:hover {
+            transform: translateY(-2px);
+            filter: brightness(1.1);
+            box-shadow: 0 12px 30px rgba(120, 78, 208, .35);
+        }
+
+        .submit-button:active {
+            transform: translateY(0);
+        }
+
+        .submit-button:disabled {
+            opacity: .65;
+            cursor: wait;
+            transform: none;
+        }
+
+        .button-arrow {
+            font-size: 17px;
+            font-weight: 400;
+        }
+
+        .terms {
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+            margin: 2px 0 19px;
+            color: #9293a7;
+            font-size: 10px;
+            line-height: 1.6;
+            cursor: pointer;
+        }
+
+        .terms input {
+            flex: 0 0 auto;
+            width: 14px;
+            height: 14px;
+            margin-top: 1px;
+            accent-color: #9870ff;
+            cursor: pointer;
+        }
+
+        .terms a {
+            color: #b59aff;
+            text-decoration: none;
+        }
+
+        .terms a:hover {
+            text-decoration: underline;
+        }
+
+        .error-box {
+            display: none;
+            margin-bottom: 17px;
+            padding: 11px 13px;
+            border: 1px solid rgba(255,91,117,.25);
+            border-radius: 8px;
+            background: rgba(135,36,55,.13);
+            color: #ff9eae;
+            font-size: 11px;
+            line-height: 1.5;
+        }
+
+        .error-box.show {
+            display: block;
+            animation: formIn .2s ease both;
+        }
+
+        .card-footer {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            margin-top: 24px;
+            padding-top: 19px;
+            border-top: 1px solid rgba(255,255,255,.06);
+            color: #77798e;
+            font-size: 10px;
+        }
+
+        .footer-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #67d69a;
+            box-shadow: 0 0 9px rgba(103,214,154,.65);
+        }
+
+        .copyright {
+            position: fixed;
+            z-index: 1;
+            bottom: 17px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: rgba(170,170,190,.35);
+            font-size: 9px;
+            letter-spacing: 1.5px;
+        }
+
+        @media (max-width: 850px) {
+            .layout {
+                width: min(440px, 92vw);
+                min-height: auto;
+                display: block;
+            }
+
+            .intro {
+                display: none;
+            }
+
+            .auth-card {
+                padding: 30px 25px;
+            }
+        }
+
+        @media (max-height: 700px) {
+            .layout {
+                transform: scale(.88);
+            }
+        }
+    
+/* SMOOTH AUTH TRANSITIONS */
+.background {
+    transition: opacity .45s ease, filter .45s ease;
+}
+
+.background::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background:
+        linear-gradient(90deg, rgba(5,5,14,.18), rgba(7,6,16,.30)),
+        url("reference/register.png") center / cover no-repeat;
+    opacity: 0;
+    transition: opacity .65s cubic-bezier(.22,.61,.36,1);
+    pointer-events: none;
+}
+
+body.register-mode .background::after {
+    opacity: 1;
+}
+
+.auth-card {
+    transition: transform .25s ease, box-shadow .3s ease;
+}
+
+.auth-card.switching {
+    transform: translateY(4px);
+}
+
+.form {
+    transition: opacity .2s ease, transform .2s ease;
+}
+
+.form.active {
+    animation: authFormEnter .38s cubic-bezier(.2,.8,.2,1) both;
+}
+
+@keyframes authFormEnter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.tab {
+    transition: all .3s ease;
+}
+</style>
+</head>
+
+<body>
+    <div class="background">
+        <div class="glow one"></div>
+        <div class="glow two"></div>
+    </div>
+
+    <main class="layout">
+        <section class="intro">
+            <div class="brand">
+                <div class="brand-mark">P</div>
+                <div>
+                    <div class="brand-name">PLITKOKLAD RP</div>
+                    <div class="brand-caption">ROLE PLAY PROJECT</div>
+                </div>
+            </div>
+
+            <div class="intro-label">
+                <span></span>
+                ТВОЯ ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ
+            </div>
+
+            <h1>
+                Создай свою<br>
+                историю в<br>
+                <strong>Plitkoklad RP.</strong>
+            </h1>
+
+            <p class="intro-description">
+                Погрузись в атмосферу большого города, найди своё место
+                в мире и напиши собственную историю. Твой путь начинается
+                с одного шага.
+            </p>
+
+            <div class="intro-line"></div>
+        </section>
+
+        <section class="auth-card">
+            <div class="card-top">
+                <div class="card-kicker">PLITKOKLAD ROLE PLAY</div>
+                <h2 class="card-title" id="cardTitle">Добро пожаловать</h2>
+                <p class="card-subtitle" id="cardSubtitle">
+                    Войди в свой аккаунт, чтобы продолжить игру
+                </p>
+            </div>
+
+            <div class="tabs">
+                <button class="tab active" id="loginTab" type="button"
+                    onclick="switchMode('login')">ВХОД</button>
+                <button class="tab" id="registerTab" type="button"
+                    onclick="switchMode('register')">РЕГИСТРАЦИЯ</button>
+            </div>
+
+            <div class="error-box" id="errorBox"></div>
+
+            <form class="form active" id="loginForm">
+                <div class="field">
+                    <label for="loginName">ЛОГИН</label>
+                    <div class="input-wrap">
+                        <input id="loginName" type="text"
+                            placeholder="Введите ваш логин"
+                            autocomplete="off" maxlength="24">
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="loginPassword">ПАРОЛЬ</label>
+                    <div class="input-wrap">
+                        <input id="loginPassword" class="password-input"
+                            type="password" placeholder="Введите пароль"
+                            autocomplete="off">
+                        <button class="password-toggle" type="button"
+                            onclick="togglePassword('loginPassword', this)">
+                            ПОКАЗАТЬ
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-options">
+                    <label class="remember">
+                        <input id="rememberLogin" type="checkbox">
+                        Запомнить логин
+                    </label>
+                </div>
+
+                <button class="submit-button" id="loginSubmit" type="submit">
+                    <span>ВОЙТИ В ИГРУ</span>
+                    <span class="button-arrow">→</span>
+                </button>
+            </form>
+
+            <form class="form" id="registerForm">
+                <div class="field">
+                    <label for="registerName">ИГРОВОЙ НИКНЕЙМ</label>
+                    <input id="registerName" type="text"
+                        placeholder="Например, Ivan_Ivanov"
+                        autocomplete="off" maxlength="24">
+                </div>
+
+                <div class="field">
+                    <label for="registerEmail">ЭЛЕКТРОННАЯ ПОЧТА</label>
+                    <input id="registerEmail" type="email"
+                        placeholder="example@mail.com"
+                        autocomplete="off">
+                </div>
+
+                <div class="field">
+                    <label for="registerPassword">ПАРОЛЬ</label>
+                    <div class="input-wrap">
+                        <input id="registerPassword" class="password-input"
+                            type="password" placeholder="Минимум 6 символов"
+                            autocomplete="off">
+                        <button class="password-toggle" type="button"
+                            onclick="togglePassword('registerPassword', this)">
+                            ПОКАЗАТЬ
+                        </button>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="registerConfirm">ПОВТОРИТЕ ПАРОЛЬ</label>
+                    <div class="input-wrap">
+                        <input id="registerConfirm" class="password-input"
+                            type="password" placeholder="Повторите пароль"
+                            autocomplete="off">
+                        <button class="password-toggle" type="button"
+                            onclick="togglePassword('registerConfirm', this)">
+                            ПОКАЗАТЬ
+                        </button>
+                    </div>
+                </div>
+
+                <label class="terms">
+                    <input id="rulesCheckbox" type="checkbox">
+                    <span>Я ознакомился с правилами проекта и согласен
+                        с условиями использования.</span>
+                </label>
+
+                <button class="submit-button" id="registerSubmit" type="submit">
+                    <span>СОЗДАТЬ АККАУНТ</span>
+                    <span class="button-arrow">→</span>
+                </button>
+            </form>
+
+            <div class="card-footer">
+                <span class="footer-dot"></span>
+                СЕРВЕР ДОСТУПЕН
+            </div>
+        </section>
+    </main>
+
+    <div class="copyright">PLITKOKLAD RP © 2026</div>
+
+    <script>
+        let currentMode = 'login';
+        let rememberedLogin = '';
+        let busy = false;
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+        const elements = {
+            loginForm: document.getElementById('loginForm'),
+            registerForm: document.getElementById('registerForm'),
+            loginTab: document.getElementById('loginTab'),
+            registerTab: document.getElementById('registerTab'),
+            cardTitle: document.getElementById('cardTitle'),
+            cardSubtitle: document.getElementById('cardSubtitle'),
+            errorBox: document.getElementById('errorBox'),
+            loginSubmit: document.getElementById('loginSubmit'),
+            registerSubmit: document.getElementById('registerSubmit')
+        };
+
+        function initAuth(mode, savedLogin) {
+            rememberedLogin = savedLogin || '';
+
+            if (rememberedLogin) {
+                document.getElementById('loginName').value = rememberedLogin;
+                document.getElementById('rememberLogin').checked = true;
+            }
+
+            switchMode(mode || 'login');
+        }
+
+        function switchMode(mode) {
+            if (busy) return;
+
+            const nextMode = mode === 'register' ? 'register' : 'login';
+            if (nextMode === currentMode) return;
+
+            const isLogin = nextMode === 'login';
+            const card = document.querySelector('.auth-card');
+            const oldForm = isLogin ? elements.registerForm : elements.loginForm;
+
+            card.classList.add('switching');
+            oldForm.style.opacity = '0';
+            oldForm.style.transform = 'translateY(-7px)';
+
+            document.body.classList.toggle('register-mode', !isLogin);
+
+            setTimeout(() => {
+                currentMode = nextMode;
+
+                elements.loginForm.classList.toggle('active', isLogin);
+                elements.registerForm.classList.toggle('active', !isLogin);
+
+                elements.loginTab.classList.toggle('active', isLogin);
+                elements.registerTab.classList.toggle('active', !isLogin);
+
+                elements.cardTitle.textContent = isLogin
+                    ? 'Добро пожаловать'
+                    : 'Создание аккаунта';
+
+                elements.cardSubtitle.textContent = isLogin
+                    ? 'Войди в свой аккаунт, чтобы продолжить игру'
+                    : 'Заполни данные, чтобы начать свою историю';
+
+                oldForm.style.opacity = '';
+                oldForm.style.transform = '';
+                hideError();
+
+                setTimeout(() => {
+                    card.classList.remove('switching');
+
+                    const target = document.getElementById(
+                        isLogin ? 'loginName' : 'registerName'
+                    );
+
+                    if (target) target.focus();
+                }, 80);
+            }, 180);
+        }
+
+function showError(message) {
+            busy = false;
+            setButtonsBusy(false);
+
+            elements.errorBox.textContent =
+                message || 'Произошла неизвестная ошибка';
+
+            elements.errorBox.classList.add('show');
+        }
+
+        function hideError() {
+            elements.errorBox.textContent = '';
+            elements.errorBox.classList.remove('show');
+        }
+
+        function setButtonsBusy(state) {
+            elements.loginSubmit.disabled = state;
+            elements.registerSubmit.disabled = state;
+
+            elements.loginSubmit.querySelector('span').textContent =
+                state && currentMode === 'login' ? 'ПОДОЖДИТЕ...' : 'ВОЙТИ В ИГРУ';
+
+            elements.registerSubmit.querySelector('span').textContent =
+                state && currentMode === 'register'
+                    ? 'СОЗДАНИЕ АККАУНТА...'
+                    : 'СОЗДАТЬ АККАУНТ';
+        }
+
+        function togglePassword(id, button) {
+            const input = document.getElementById(id);
+            const isPassword = input.type === 'password';
+
+            input.type = isPassword ? 'text' : 'password';
+            button.textContent = isPassword ? 'СКРЫТЬ' : 'ПОКАЗАТЬ';
+            input.focus();
+        }
+
+        function submitLogin() {
+            const login = document.getElementById('loginName').value.trim();
+            const password = document.getElementById('loginPassword').value;
+
+            if (!login || !password) {
+                showError('Введите логин и пароль');
+                return;
+            }
+
+            if (typeof mp === 'undefined') {
+                showError('Не удалось подключиться к игровому клиенту');
+                return;
+            }
+
+            rememberedLogin = document.getElementById('rememberLogin').checked
+                ? login
+                : '';
+
+            busy = true;
+            setButtonsBusy(true);
+
+            mp.trigger('cef:login', login, password);
+        }
+
+        function submitRegister() {
+            const login = document.getElementById('registerName').value.trim();
+            const email = document.getElementById('registerEmail').value.trim();
+            const password = document.getElementById('registerPassword').value;
+            const confirm = document.getElementById('registerConfirm').value;
+
+            if (login.length < 3 || login.length > 24) {
+                showError('Никнейм должен содержать от 3 до 24 символов');
+                return;
+            }
+
+            if (!emailRegex.test(email)) {
+                showError('Введите корректный адрес электронной почты');
+                return;
+            }
+
+            if (password.length < 6) {
+                showError('Пароль должен содержать минимум 6 символов');
+                return;
+            }
+
+            if (password !== confirm) {
+                showError('Пароли не совпадают');
+                return;
+            }
+
+            if (!document.getElementById('rulesCheckbox').checked) {
+                showError('Необходимо подтвердить согласие с правилами');
+                return;
+            }
+
+            if (typeof mp === 'undefined') {
+                showError('Не удалось подключиться к игровому клиенту');
+                return;
+            }
+
+            busy = true;
+            setButtonsBusy(true);
+
+            mp.trigger('cef:register', login, email, password);
+        }
+
+        elements.loginForm.addEventListener('submit', function(event) {
+            event.preventDefault();
+            if (!busy) submitLogin();
+        });
+
+        elements.registerForm.addEventListener('submit', function(event) {
+            event.preventDefault();
+            if (!busy) submitRegister();
+        });
+
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') {
+                hideError();
+            }
+        });
+
+        window.showError = showError;
+        window.initAuth = initAuth;
+        window.switchMode = switchMode;
+    </script>
+</body>
+</html>
+
+

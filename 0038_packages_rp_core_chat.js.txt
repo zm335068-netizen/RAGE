@@ -1,0 +1,156 @@
+===== FILE: packages\rp_core\chat.js =====
+// Отправка сообщения игрокам в заданном радиусе и том же измерении
+function sendInRange(player, radius, message) {
+    mp.players.forEachInRange(player.position, radius, player.dimension, (target) => {
+        target.call('client:chatMessage', [message]);
+    });
+}
+
+function sendMsg(player, text) {
+    player.call('client:chatMessage', [text]);
+}
+function isChatMuted(player) {
+    const until = Number(player.muteUntil || 0);
+
+    if (until > Date.now()) {
+        const minutes = Math.ceil((until - Date.now()) / 60000);
+        sendMsg(player, `!{#ff2a4b}[Мут] Чат заблокирован. Осталось минут: ${minutes}.`);
+        return true;
+    }
+
+    if (until > 0) player.muteUntil = 0;
+    return false;
+}
+
+// Обычный локальный чат (радиус 15 м)
+mp.events.add('playerChat', (player, text) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId) return;
+    sendInRange(player, 15, `!{#ffffff}${player.name} [${player.id}] говорит: ${text}`);
+});
+
+// /s — Крик (радиус 30 м)
+mp.events.addCommand('s', (player, fullText) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId || !fullText) {
+        return sendMsg(player, '!{#ef4444}Использование: /s [текст]');
+    }
+    sendInRange(player, 30, `!{#facc15}${player.name} [${player.id}] кричит: ${fullText}!`);
+});
+
+// /me — Действие от первого лица (радиус 15 м)
+mp.events.addCommand('me', (player, fullText) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId || !fullText) {
+        return sendMsg(player, '!{#ef4444}Использование: /me [действие]');
+    }
+    sendInRange(player, 15, `!{#d946ef}* ${player.name} [${player.id}] ${fullText}`);
+});
+
+// /do — Описание ситуации от третьего лица (радиус 15 м)
+mp.events.addCommand('do', (player, fullText) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId || !fullText) {
+        return sendMsg(player, '!{#ef4444}Использование: /do [описание]');
+    }
+    sendInRange(player, 15, `!{#a855f7}* ${fullText} (( ${player.name} [${player.id}] ))`);
+});
+
+// /try — Попытка с шансом 50/50 (радиус 15 м)
+mp.events.addCommand('try', (player, fullText) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId || !fullText) {
+        return sendMsg(player, '!{#ef4444}Использование: /try [действие]');
+    }
+    const isSuccess = Math.random() >= 0.5;
+    const result = isSuccess ? '!{#10b981}[Удачно]' : '!{#ef4444}[Неудачно]';
+    sendInRange(player, 15, `!{#d946ef}* ${player.name} [${player.id}] ${fullText} ${result}`);
+});
+
+// /b — OOC (Non-RP) чат (радиус 15 м)
+mp.events.addCommand('b', (player, fullText) => {
+    if (isChatMuted(player)) return;
+    if (!player.accountId || !fullText) {
+        return sendMsg(player, '!{#ef4444}Использование: /b [OOC текст]');
+    }
+    sendInRange(player, 15, `!{#9ca3af}(( [OOC] ${player.name} [${player.id}]: ${fullText} ))`);
+});
+
+// /help — актуальная справка
+mp.events.addCommand('help', (player) => {
+    if (!player || !player.accountId) return;
+
+    const lvl = Number(player.adminLevel || 0);
+    let msg = `!{#e11d48}=== PLITKOKLAD RP | КОМАНДЫ ===
+!{#ffffff}Игрокам:
+!{#e5e7eb}/s [текст] — крик (30 м)
+!{#e5e7eb}/me [действие] — действие персонажа
+!{#e5e7eb}/do [описание] — описание ситуации
+!{#e5e7eb}/try [действие] — попытка 50/50
+!{#e5e7eb}/b [текст] — OOC-чат
+!{#e5e7eb}/pos — свои координаты (администрация)
+!{#e5e7eb}/appeal [текст] — подать обращение администрации
+!{#e5e7eb}/help — эта справка`;
+
+    if (lvl >= 1) {
+        msg += `
+!{#e11d48}=== АДМИНИСТРАЦИЯ | УРОВЕНЬ 1+ ===
+!{#e5e7eb}/a [текст] — административный чат
+!{#e5e7eb}/ahelp — подробная справка администратора
+!{#e5e7eb}/admins — список администраторов онлайн
+!{#e5e7eb}/ans [id] [текст] — ответ игроку
+!{#e5e7eb}/stats [id] — статистика игрока
+!{#e5e7eb}/hp [id] [значение] — установить здоровье
+!{#e5e7eb}/armour [id] [значение] — установить броню
+!{#e5e7eb}/slap [id] — подбросить игрока
+!{#e5e7eb}/goto [id] — телепортироваться к игроку
+!{#e5e7eb}/god — режим бессмертия`;
+    }
+
+    if (lvl >= 2) {
+        msg += `
+!{#e11d48}=== АДМИНИСТРАЦИЯ | УРОВЕНЬ 2+ ===
+!{#e5e7eb}/tp [x] [y] [z] — телепорт по координатам
+!{#e5e7eb}/gethere [id] — вызвать игрока
+!{#e5e7eb}/freeze [id] — заморозить игрока
+!{#e5e7eb}/unfreeze [id] — разморозить игрока
+!{#e5e7eb}/mute [id] [минуты] [причина] — выдать мут
+!{#e5e7eb}/unmute [id] — снять мут
+!{#e5e7eb}/kick [id] [причина] — исключить игрока
+!{#e5e7eb}/fixveh — починить свой транспорт
+!{#e5e7eb}/delveh — удалить свой транспорт
+!{#e5e7eb}/tpm — телепорт к метке на карте
+!{#e5e7eb}/testprop [модель] — тест объекта
+!{#e5e7eb}/cl [компонент] [модель] [текстура] — одежда
+!{#e5e7eb}/pr [слот] [модель] [текстура] — аксессуар
+!{#e5e7eb}/maxcl — информация о пределах одежды`;
+    }
+
+    if (lvl >= 3) {
+        msg += `
+!{#e11d48}=== АДМИНИСТРАЦИЯ | УРОВЕНЬ 3+ ===
+!{#e5e7eb}/ban [id] [дни] [причина] — заблокировать игрока
+!{#e5e7eb}/unban [логин] — снять блокировку
+!{#e5e7eb}/arez [id] — административная команда
+!{#e5e7eb}/setdim [id] [измерение] — изменить измерение
+!{#e5e7eb}/invis — переключить невидимость`;
+    }
+
+    if (lvl >= 4) {
+        msg += `
+!{#e11d48}=== АДМИНИСТРАЦИЯ | УРОВЕНЬ 4+ ===
+!{#e5e7eb}/givegun [id] [оружие] [патроны] — выдать оружие
+!{#e5e7eb}/ao [текст] — объявление всем игрокам
+!{#e5e7eb}/settime [час] — установить время
+!{#e5e7eb}/setweather [погода] — установить погоду
+!{#e5e7eb}/skin [id] [модель] — изменить модель игрока`;
+    }
+
+    if (lvl >= 5) {
+        msg += `
+!{#e11d48}=== АДМИНИСТРАЦИЯ | УРОВЕНЬ 5 ===
+!{#e5e7eb}/setadmin [id] [0-5] — изменить уровень администратора`;
+    }
+
+    sendMsg(player, msg);
+});

@@ -1,0 +1,266 @@
+===== FILE: packages\rp_core\death.js =====
+const db = require('./db');
+const { changeMoney } = require('./economy');
+const HOSPITAL_POS = new mp.Vector3(298.6, -584.5, 43.2);
+const DEATH_COST = 500;
+const DEATH_TIME = 60;
+const MEDIC_WAIT_TIME = 180;
+
+const deathTimers = new Map();
+
+function isValidPlayer(player) {
+    return player && mp.players.exists(player) && !!player.accountId;
+}
+
+function isDead(player) {
+    return !!player.getVariable('isDead');
+}
+
+function sendMessage(player, message) {
+    if (isValidPlayer(player)) {
+        player.outputChatBox(message);
+    }
+}
+
+function clearDeathTimer(player) {
+    const timer = deathTimers.get(player.id);
+    if (timer) clearTimeout(timer);
+    deathTimers.delete(player.id);
+}
+
+function closeDeathScreen(player) {
+    player.call('client:closeDeathMenu');
+}
+
+async function finishDeath(player, reason) {
+    if (!isValidPlayer(player) || !isDead(player)) return false;
+
+    clearDeathTimer(player);
+
+    const money = Number(player.getVariable('money')) || 0;
+    const fine = Math.min(DEATH_COST, money);
+
+    if (fine > 0) {
+        try {
+            const saved = await changeMoney(player, -fine);
+            if (!saved) {
+                sendMessage(player, '!{#ef4444}[Больница] Не удалось списать штраф. Повторите попытку.');
+                return false;
+            }
+        } catch (err) {
+            console.error('[DEATH] Money save error:', err);
+            return false;
+        }
+    }
+
+    if (!isValidPlayer(player) || !isDead(player)) return false;
+
+    player.setVariable('isDead', false);
+    player.setVariable('medicsCalled', false);
+    player.isDead = false;
+
+    db.query(
+        'UPDATE player_last_spawn SET was_dead = 0 WHERE account_id = ?',
+        [player.accountId]
+    ).catch(err => console.error('[DEATH] Spawn state save error:', err));
+
+    player.spawn(HOSPITAL_POS);
+    player.health = 100;
+    player.armour = 0;
+
+    closeDeathScreen(player);
+
+    try {
+        const clothes = require('./clothes');
+        if (clothes.loadClothes) {
+            clothes.loadClothes(player).catch(err =>
+                console.error('[DEATH] Clothes load error:', err)
+            );
+        }
+    } catch (err) {
+        console.error('[DEATH] Clothes module error:', err);
+    }
+
+    sendMessage(player, `!{#10b981}[Больница] Вы очнулись в EMS. Штраф: $${fine}.`);
+    player.call('client:notify', [
+        'info',
+        'Больница',
+        reason || `Вы очнулись. Штраф: $${fine}`,
+        5000
+    ]);
+
+    return true;
+}
+async function revivePlayer(player, position = player.position) {
+    if (!isValidPlayer(player)) return false;
+
+    clearDeathTimer(player);
+
+    player.setVariable('isDead', false);
+    player.setVariable('medicsCalled', false);
+    player.isDead = false;
+
+    try {
+        await db.query(
+            'UPDATE player_last_spawn SET was_dead = 0 WHERE account_id = ?',
+            [player.accountId]
+        );
+    } catch (err) {
+        console.error('[DEATH] Admin revive spawn state error:', err);
+    }
+
+    if (!isValidPlayer(player)) return false;
+
+    player.spawn(position);
+    player.health = 100;
+    player.armour = 0;
+    closeDeathScreen(player);
+
+    try {
+        const clothes = require('./clothes');
+        if (clothes.loadClothes) {
+            clothes.loadClothes(player).catch(err =>
+                console.error('[DEATH] Clothes load error:', err)
+            );
+        }
+    } catch (err) {
+        console.error('[DEATH] Clothes module error:', err);
+    }
+
+    return true;
+}
+function startDeathTimer(player, seconds) {
+    clearDeathTimer(player);
+
+    const timer = setTimeout(() => {
+        deathTimers.delete(player.id);
+        finishDeath(player, 'Время ожидания истекло. Вы доставлены в больницу.').catch(err => console.error('[DEATH] Timer revive error:', err));
+    }, seconds * 1000);
+
+    deathTimers.set(player.id, timer);
+}
+
+function notifyMedics(player, repeated = false) {
+    const pos = player.position;
+
+    mp.players.forEach(medic => {
+        if (!isValidPlayer(medic)) return;
+        if (medic.factionId !== 3) return;
+        if (medic.onDuty !== true && medic.getVariable('onDuty') !== true) return;
+
+        medic.call('client:chatMessage', [
+            `!{#ef4444}[EMS] ${repeated ? 'Повторный вызов' : 'Вызов'}: ${player.name} [${player.id}] нуждается в помощи.`
+        ]);
+
+        medic.call('client:setDeathGps', [
+            pos.x,
+            pos.y,
+            pos.z,
+            player.name
+        ]);
+    });
+}
+
+mp.events.add('playerDeath', (player, reason, killer) => {
+    if (!isValidPlayer(player)) return;
+    if (isDead(player)) return;
+
+    if (player.vehicle) {
+        player.removeFromVehicle();
+    }
+
+    player.health = 0;
+    player.isDead = true;
+    player.setVariable('isDead', true);
+    player.setVariable('medicsCalled', false);
+
+    const killerName = killer && killer.name ? killer.name : 'Неизвестно';
+    const killerStatic = killer && killer.accountId ? killer.accountId : 0;
+    const weapon = reason ? String(reason) : 'Несчастный случай';
+
+    let distance = 0;
+    if (killer && killer.position) {
+        const dx = player.position.x - killer.position.x;
+        const dy = player.position.y - killer.position.y;
+        const dz = player.position.z - killer.position.z;
+        distance = Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+    }
+
+    player.call('client:showDeathMenu', [{
+        killerName,
+        killerStatic,
+        weapon,
+        distance,
+        timerSeconds: DEATH_TIME
+    }]);
+
+    sendMessage(player, '!{#ef4444}[Смерть] Вы погибли. Ожидайте медиков или воспользуйтесь ожиданием.');
+
+    notifyMedics(player);
+    startDeathTimer(player, DEATH_TIME);
+});
+
+mp.events.add('server:deathWaitMedics', player => {
+    if (!isValidPlayer(player) || !isDead(player)) return;
+
+    if (player.getVariable('medicsCalled')) {
+        return sendMessage(player, '!{#f59e0b}[EMS] Вы уже вызвали медиков.');
+    }
+
+    player.setVariable('medicsCalled', true);
+
+    startDeathTimer(player, MEDIC_WAIT_TIME);
+    player.call('client:extendDeathTimer', [MEDIC_WAIT_TIME]);
+
+    sendMessage(player, '!{#3b82f6}[EMS] Вызов отправлен. Ожидание увеличено до 3 минут.');
+    notifyMedics(player, true);
+});
+
+mp.events.add('server:deathGiveUp', async player => {
+    if (!isValidPlayer(player) || !isDead(player)) return;
+    await finishDeath(player, 'Вы отказались от ожидания медиков.');
+});
+
+mp.events.addCommand('revive', async (player, fullText, idStr) => {
+    if (!player.accountId || player.factionId !== 3) {
+        return sendMessage(player, '!{#ef4444}[EMS] Команда доступна только медикам.');
+    }
+
+    if ((player.factionRank || 0) < 2) {
+        return sendMessage(player, '!{#ef4444}[EMS] Требуется второй ранг или выше.');
+    }
+
+    const id = parseInt(idStr, 10);
+    if (!Number.isInteger(id)) {
+        return sendMessage(player, '!{#f59e0b}Использование: /revive [ID]');
+    }
+
+    const target = mp.players.at(id);
+    if (!isValidPlayer(target)) {
+        return sendMessage(player, '!{#ef4444}[EMS] Игрок не найден.');
+    }
+
+    if (!isDead(target)) {
+        return sendMessage(player, '!{#f59e0b}[EMS] Игрок не находится без сознания.');
+    }
+
+    const revived = await finishDeath(target, 'Медик оказал вам помощь.');
+    if (revived) {
+        sendMessage(player, `!{#10b981}[EMS] Вы реанимировали ${target.name} [${target.id}].`);
+    }
+});
+
+mp.events.add('playerQuit', player => {
+    clearDeathTimer(player);
+});
+
+module.exports = {
+    HOSPITAL_POS,
+    finishDeath,
+    revivePlayer,
+    clearDeathTimer
+};
+
+
+
+

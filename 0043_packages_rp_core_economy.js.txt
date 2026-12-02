@@ -1,0 +1,175 @@
+===== FILE: packages\rp_core\economy.js =====
+
+const db = require('./db');
+const { addItem } = require('./inventory');
+
+// Каталог магазина: ID должны совпадать с ID в CEF
+const SHOP_PRODUCTS = {
+    1: { itemKey: 'cola', price: 150, name: 'Coca-Cola' },
+    2: { itemKey: 'sprite', price: 150, name: 'Sprite' },
+    3: { itemKey: 'fanta', price: 150, name: 'Fanta' },
+    4: { itemKey: 'water', price: 100, name: 'Вода' },
+    5: { itemKey: 'juice', price: 200, name: 'Сок' },
+    6: { itemKey: 'energy', price: 250, name: 'Энергетик' },
+    7: { itemKey: 'tea', price: 120, name: 'Чай' },
+    8: { itemKey: 'coffee', price: 180, name: 'Кофе' }
+};
+
+// Позиция магазина 24/7
+const SHOP24_POS = new mp.Vector3(25.7, -1347.3, 29.5);
+
+// Защита от одновременных покупок
+const shop24Processing = new Set();
+
+// Маркер магазина
+mp.markers.new(
+    1,
+    new mp.Vector3(SHOP24_POS.x, SHOP24_POS.y, SHOP24_POS.z - 1.0),
+    1.5,
+    {
+        color: [255, 165, 0, 180],
+        visible: false
+    }
+);
+
+// Подсказка магазина
+mp.labels.new(
+    '~o~Магазин 24/7~n~~w~Нажмите ~g~E~w~ чтобы открыть',
+    new mp.Vector3(SHOP24_POS.x, SHOP24_POS.y, SHOP24_POS.z + 0.5),
+    {
+        los: true,
+        font: 4,
+        drawDistance: 10
+    }
+);
+
+// Изменение денег с сохранением в MySQL
+async function changeMoney(player, amount) {
+    if (!player || !player.accountId) return false;
+
+    const currentMoney = Number(player.getVariable('money')) || 0;
+    const newMoney = currentMoney + amount;
+
+    if (!Number.isFinite(newMoney) || newMoney < 0) {
+        return false;
+    }
+
+    await db.query(
+        'UPDATE accounts SET money = ? WHERE id = ?',
+        [newMoney, player.accountId]
+    );
+
+    player.setVariable('money', newMoney);
+
+    return true;
+}
+
+// Покупка в Shop24
+mp.events.add('server:shop24Purchase', async (player, productId) => {
+    if (!player || !player.accountId) return;
+
+    const id = Number(productId);
+    const product = SHOP_PRODUCTS[id];
+
+    if (!product) {
+        return player.outputChatBox(
+            '!{#FF0000}[Shop24] Товар не найден.'
+        );
+    }
+
+    const accountId = player.accountId;
+
+    if (shop24Processing.has(accountId)) {
+        return player.outputChatBox(
+            '!{#FF0000}[Shop24] Подождите, предыдущая покупка обрабатывается.'
+        );
+    }
+
+    shop24Processing.add(accountId);
+
+    try {
+        const currentMoney = Number(player.getVariable('money')) || 0;
+
+        if (currentMoney < product.price) {
+            return player.outputChatBox(
+                '!{#FF0000}[Shop24] Недостаточно денег!'
+            );
+        }
+
+        const moneyChanged = await changeMoney(player, -product.price);
+
+        if (!moneyChanged) {
+            return player.outputChatBox(
+                '!{#FF0000}[Shop24] Не удалось списать деньги.'
+            );
+        }
+
+        const itemAdded = await addItem(player, product.itemKey, 1);
+
+        if (!itemAdded) {
+            await changeMoney(player, product.price);
+
+            return player.outputChatBox(
+                '!{#FF0000}[Shop24] Не удалось выдать товар. Деньги возвращены.'
+            );
+        }
+
+        player.outputChatBox(
+            `!{#00FF00}[Shop24] Вы купили ${product.name} за $${product.price}`
+        );
+
+        // Закрываем Shop24 после успешной покупки
+        player.call('cef:closeShop24');
+
+    } catch (error) {
+        console.error('[Shop24] Ошибка покупки:', error);
+
+        player.outputChatBox(
+            '!{#FF0000}[Shop24] Ошибка обработки покупки. Обратитесь к администрации.'
+        );
+    } finally {
+        shop24Processing.delete(accountId);
+    }
+});
+
+// Взаимодействие с магазином 24/7
+mp.events.add('server:salonInteract', (player) => {
+    if (!player || !player.accountId) return;
+    if (player.dist(SHOP24_POS) > 2.5) return;
+
+    player.call('client:openShop24');
+});
+
+// Команда выдачи денег: /givemoney 1500
+mp.events.addCommand('givemoney', async (player, fullText, amountStr) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    const amount = Number.parseInt(amountStr, 10);
+
+    if (!Number.isFinite(amount) || amount === 0) {
+        return player.outputChatBox(
+            '!{#FF0000}Использование: /givemoney [сумма]'
+        );
+    }
+
+    try {
+        const success = await changeMoney(player, amount);
+
+        if (success) {
+            player.outputChatBox(
+                `!{#00FF00}[Экономика] Баланс изменён на $${amount}`
+            );
+        } else {
+            player.outputChatBox(
+                '!{#FF0000}[Ошибка] Недостаточно средств или вы не авторизованы.'
+            );
+        }
+    } catch (error) {
+        console.error('[Economy] Ошибка изменения денег:', error);
+
+        player.outputChatBox(
+            '!{#FF0000}[Экономика] Ошибка сохранения денег.'
+        );
+    }
+});
+
+module.exports = { changeMoney };

@@ -1,0 +1,549 @@
+===== FILE: client_packages\cef\autoshop\js\main.js =====
+// Plitkoklad RP AutoShop CEF Client
+// Dark graphite theme with purple accents
+
+(function() {
+    'use strict';
+
+    // Global state
+    let catalog = [];
+    let categories = [];
+    let selectedVehicleIndex = -1;
+    let selectedColorIndex = 0;
+    let currentCategory = 'all';
+    let searchQuery = '';
+    let playerMoney = 0;
+    let isOpen = false;
+
+    // Color palette matching Plitkoklad RP visual identity
+    const VEHICLE_COLORS = [
+        { name: 'Чёрный', hex: '#0a080f', rgb: '0,0,0' },
+        { name: 'Белый', hex: '#f5f0ff', rgb: '255,255,255' },
+        { name: 'Красный', hex: '#e60000', rgb: '255,0,0' },
+        { name: 'Оранжевый', hex: '#ff7300', rgb: '255,115,0' },
+        { name: 'Жёлтый', hex: '#f0f000', rgb: '240,240,0' },
+        { name: 'Зелёный', hex: '#00e600', rgb: '0,230,0' },
+        { name: 'Голубой', hex: '#00cdff', rgb: '0,205,255' },
+        { name: 'Синий', hex: '#0000e6', rgb: '0,0,230' },
+        { name: 'Пурпурный', hex: '#be3ca5', rgb: '190,60,165' }
+    ];
+
+    // DOM Elements
+    let elements = {};
+
+    // Initialize when DOM is ready
+    document.addEventListener('DOMContentLoaded', init);
+
+    function init() {
+        cacheElements();
+        bindEvents();
+        setupCEF();
+    }
+
+    function cacheElements() {
+        elements = {
+            app: document.getElementById('app'),
+            searchInput: null,
+            categoryContainer: null,
+            vehicleList: null,
+            previewArea: null,
+            vehicleDisplay: null,
+            vehicleImage: null,
+            vehicleName: null,
+            vehicleBrand: null,
+            vehicleDesc: null,
+            specsContainer: null,
+            colorsContainer: null,
+            priceValue: null,
+            buyBtn: null,
+            orgBuyBtn: null,
+            testDriveBtn: null,
+            exitBtn: null,
+            balanceValue: null
+        };
+    }
+
+    function setupCEF() {
+        // Listen for RAGE:MP events
+        if (typeof mp !== 'undefined' && mp.events) {
+            mp.events.add('client:openAutoshop', onOpenAutoshop);
+            mp.events.add('cef:autoshop:close', onCloseAutoshop);
+        }
+    }
+
+    function bindEvents() {
+        document.addEventListener('keydown', onKeyDown);
+    }
+
+    function onKeyDown(e) {
+        if (!isOpen) return;
+        if (e.key === 'Escape') {
+            closeAutoshop();
+        }
+    }
+
+    function onOpenAutoshop(dataJson) {
+        try {
+            const data = JSON.parse(dataJson);
+            playerMoney = data.money || 0;
+            catalog = data.catalog || [];
+            categories = data.categories || [];
+            isOpen = true;
+
+            render();
+            showApp();
+        } catch (e) {
+            console.error('[AutoShop] Error parsing open data:', e);
+        }
+    }
+
+    function onCloseAutoshop() {
+        closeAutoshop();
+    }
+
+    function showApp() {
+        elements.app.style.display = 'flex';
+        document.body.style.overflow = 'hidden';
+    }
+
+    function hideApp() {
+        elements.app.style.display = 'none';
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeAutoshop() {
+        if (!isOpen) return;
+        isOpen = false;
+        hideApp();
+        if (typeof mp !== 'undefined' && mp.trigger) {
+            mp.trigger('cef:autoshop:closed');
+        }
+    }
+
+    function render() {
+        elements.app.innerHTML = getTemplate();
+        cacheRenderedElements();
+        bindRenderedEvents();
+        updateVehicleList();
+        updateBalance();
+    }
+
+    function getTemplate() {
+        return `
+            <div class="autoshop">
+                <!-- Left Panel -->
+                <div class="autoshop__left">
+                    <div class="autoshop__header">
+                        <div class="autoshop__logo">
+                            <svg class="autoshop__logo-img" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M12 2L4 8V16L12 22L20 16V8L12 2Z" stroke="#b45cff" stroke-width="2" stroke-linejoin="round"/>
+                                <path d="M12 22V12" stroke="#b45cff" stroke-width="2" stroke-linecap="round"/>
+                                <path d="M4 8L12 14L20 8" stroke="#b45cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            <span class="autoshop__title">Plitkoklad Auto</span>
+                        </div>
+                        <p class="autoshop__subtitle">Премиальный автосалон Лос-Сантоса</p>
+
+                        <div class="autoshop__balance">
+                            <svg class="autoshop__balance-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M12 2C6.477 2 2 6.477 2 12C2 17.523 6.477 22 12 22C17.523 22 22 17.523 22 12C22 6.477 17.523 2 12 2Z" stroke="currentColor" stroke-width="2"/>
+                                <path d="M12 6V12L16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            <span id="balanceValue">${formatMoney(playerMoney)}</span>
+                        </div>
+                    </div>
+
+                    <div class="autoshop__search">
+                        <div class="autoshop__search-wrapper">
+                            <svg class="autoshop__search-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2"/>
+                                <path d="M21 21L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                            <input
+                                type="text"
+                                class="autoshop__search-input"
+                                id="searchInput"
+                                placeholder="Поиск по названию или бренду..."
+                                autocomplete="off"
+                            >
+                        </div>
+                    </div>
+
+                    <div class="autoshop__categories" id="categoryContainer">
+                        ${renderCategories()}
+                    </div>
+
+                    <div class="autoshop__list" id="vehicleList">
+                        ${catalog.length === 0 ? getEmptyTemplate() : ''}
+                    </div>
+                </div>
+
+                <!-- Right Panel -->
+                <div class="autoshop__right">
+                    <div class="autoshop__preview" id="previewArea">
+                        ${selectedVehicleIndex >= 0 ? getVehicleDisplayTemplate() : getPlaceholderTemplate()}
+                    </div>
+
+                    <button class="autoshop__exit" id="exitBtn">
+                        <svg class="autoshop__exit-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                        <span>Покинуть автосалон</span>
+                    </button>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderCategories() {
+        let html = '<button class="autoshop__category-btn active" data-category="all">Все</button>';
+        categories.forEach(cat => {
+            html += `<button class="autoshop__category-btn" data-category="${cat.id}">${cat.name}</button>`;
+        });
+        return html;
+    }
+
+    function getPlaceholderTemplate() {
+        return `
+            <div class="autoshop__preview-placeholder">
+                <svg class="autoshop__preview-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 2L4 8V16L12 22L20 16V8L12 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                    <path d="M12 22V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M4 8L12 14L20 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <p class="autoshop__preview-text">Выберите автомобиль из каталога</p>
+            </div>
+        `;
+    }
+
+    function getVehicleDisplayTemplate() {
+        const vehicle = catalog[selectedVehicleIndex];
+        if (!vehicle) return getPlaceholderTemplate();
+
+        const color = VEHICLE_COLORS[selectedColorIndex] || VEHICLE_COLORS[0];
+
+        return `
+            <div class="autoshop__vehicle-display active" id="vehicleDisplay">
+                <img
+                    class="autoshop__vehicle-image"
+                    id="vehicleImage"
+                    src="https://imgur.com/${vehicle.img}.png"
+                    alt="${vehicle.name} ${vehicle.model}"
+                    onerror="this.src='https://gta5dev.online/magic/autoshop/${vehicle.img}.png'; this.onerror=null;"
+                >
+
+                <div class="autoshop__specs" id="specsContainer">
+                    <div class="autoshop__spec">
+                        <span class="autoshop__spec-label">Макс. скорость</span>
+                        <span class="autoshop__spec-value accent">${calculateTopSpeed(vehicle)} км/ч</span>
+                    </div>
+                    <div class="autoshop__spec">
+                        <span class="autoshop__spec-label">Разгон 0-100</span>
+                        <span class="autoshop__spec-value">${vehicle.acceleration.toFixed(1)} сек</span>
+                    </div>
+                    <div class="autoshop__spec">
+                        <span class="autoshop__spec-label">Места</span>
+                        <span class="autoshop__spec-value">${vehicle.seats}</span>
+                    </div>
+                    <div class="autoshop__spec">
+                        <span class="autoshop__spec-label">Бак</span>
+                        <span class="autoshop__spec-value">${vehicle.fuel} л.</span>
+                    </div>
+                </div>
+
+                <div class="autoshop__colors" id="colorsContainer">
+                    <span class="autoshop__colors-label">Выберите цвет:</span>
+                    <div class="autoshop__colors-grid">
+                        ${VEHICLE_COLORS.map((c, i) => `
+                            <button
+                                class="autoshop__color-btn ${i === selectedColorIndex ? 'selected' : ''}"
+                                data-color-index="${i}"
+                                style="background: ${c.hex}"
+                                title="${c.name}"
+                            ></button>
+                        `).join('')}
+                    </div>
+                </div>
+
+                <div class="autoshop__actions">
+                    <div class="autoshop__price-row">
+                        <span class="autoshop__price-label">Цена:</span>
+                        <span class="autoshop__price-value" id="priceValue">$${formatMoney(vehicle.price)}</span>
+                    </div>
+                    <div class="autoshop__btn-row">
+                        <button class="autoshop__btn autoshop__btn--primary" id="buyBtn">Купить</button>
+                        <button class="autoshop__btn autoshop__btn--secondary" id="orgBuyBtn" disabled title="Орг-покупка недоступна">Купить (ОРГ)</button>
+                    </div>
+                    <button class="autoshop__btn autoshop__btn--testdrive autoshop__btn--full" id="testDriveBtn">Тест-драйв (60 сек.)</button>
+                </div>
+            </div>
+        `;
+    }
+
+    function getEmptyTemplate() {
+        return `
+            <div class="autoshop__empty">
+                <svg class="autoshop__empty-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 2L4 8V16L12 22L20 16V8L12 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                    <path d="M12 22V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    <path d="M4 8L12 14L20 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <p>Автомобили не найдены</p>
+                <p style="font-size: 1.1vh; margin-top: 1vh; opacity: 0.6;">Попробуйте изменить поиск или категорию</p>
+            </div>
+        `;
+    }
+
+    function cacheRenderedElements() {
+        elements.searchInput = document.getElementById('searchInput');
+        elements.categoryContainer = document.getElementById('categoryContainer');
+        elements.vehicleList = document.getElementById('vehicleList');
+        elements.previewArea = document.getElementById('previewArea');
+        elements.vehicleDisplay = document.getElementById('vehicleDisplay');
+        elements.vehicleImage = document.getElementById('vehicleImage');
+        elements.specsContainer = document.getElementById('specsContainer');
+        elements.colorsContainer = document.getElementById('colorsContainer');
+        elements.priceValue = document.getElementById('priceValue');
+        elements.buyBtn = document.getElementById('buyBtn');
+        elements.orgBuyBtn = document.getElementById('orgBuyBtn');
+        elements.testDriveBtn = document.getElementById('testDriveBtn');
+        elements.exitBtn = document.getElementById('exitBtn');
+        elements.balanceValue = document.getElementById('balanceValue');
+    }
+
+    function bindRenderedEvents() {
+        // Search
+        if (elements.searchInput) {
+            elements.searchInput.addEventListener('input', debounce(onSearchInput, 150));
+            elements.searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') e.preventDefault();
+            });
+        }
+
+        // Categories
+        if (elements.categoryContainer) {
+            elements.categoryContainer.addEventListener('click', onCategoryClick);
+        }
+
+        // Vehicle list
+        if (elements.vehicleList) {
+            elements.vehicleList.addEventListener('click', onVehicleClick);
+        }
+
+        // Colors
+        if (elements.colorsContainer) {
+            elements.colorsContainer.addEventListener('click', onColorClick);
+        }
+
+        // Buttons
+        if (elements.buyBtn) {
+            elements.buyBtn.addEventListener('click', () => buyVehicle(false));
+        }
+        if (elements.orgBuyBtn) {
+            elements.orgBuyBtn.addEventListener('click', () => buyVehicle(true));
+        }
+        if (elements.testDriveBtn) {
+            elements.testDriveBtn.addEventListener('click', startTestDrive);
+        }
+        if (elements.exitBtn) {
+            elements.exitBtn.addEventListener('click', closeAutoshop);
+        }
+    }
+
+    function onSearchInput(e) {
+        searchQuery = e.target.value.trim().toLowerCase();
+        updateVehicleList();
+    }
+
+    function onCategoryClick(e) {
+        const btn = e.target.closest('.autoshop__category-btn');
+        if (!btn) return;
+
+        currentCategory = btn.dataset.category;
+
+        // Update active state
+        elements.categoryContainer.querySelectorAll('.autoshop__category-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.category === currentCategory);
+        });
+
+        updateVehicleList();
+    }
+
+    function onVehicleClick(e) {
+        const item = e.target.closest('.autoshop__vehicle-item');
+        if (!item) return;
+
+        const index = parseInt(item.dataset.index, 10);
+        if (isNaN(index)) return;
+
+        selectVehicle(index);
+    }
+
+    function onColorClick(e) {
+        const btn = e.target.closest('.autoshop__color-btn');
+        if (!btn) return;
+
+        const index = parseInt(btn.dataset.colorIndex, 10);
+        if (isNaN(index)) return;
+
+        selectColor(index);
+    }
+
+    function selectVehicle(index) {
+        if (index === selectedVehicleIndex) return;
+
+        selectedVehicleIndex = index;
+        selectedColorIndex = 0;
+
+        // Update list selection
+        elements.vehicleList.querySelectorAll('.autoshop__vehicle-item').forEach((item, i) => {
+            item.classList.toggle('selected', i === index);
+        });
+
+        // Update preview
+        renderPreview();
+    }
+
+    function selectColor(index) {
+        if (index === selectedColorIndex) return;
+
+        selectedColorIndex = index;
+
+        // Update color buttons
+        elements.colorsContainer.querySelectorAll('.autoshop__color-btn').forEach((btn, i) => {
+            btn.classList.toggle('selected', i === index);
+        });
+
+        // Notify server
+        notifyServer('auto', 'color', index);
+    }
+
+    function renderPreview() {
+        if (selectedVehicleIndex < 0 || !catalog[selectedVehicleIndex]) {
+            elements.previewArea.innerHTML = getPlaceholderTemplate();
+            return;
+        }
+
+        elements.previewArea.innerHTML = getVehicleDisplayTemplate();
+        cacheRenderedElements();
+        bindRenderedEvents();
+    }
+
+    function updateVehicleList() {
+        if (!elements.vehicleList) return;
+
+        const filtered = catalog.filter((vehicle, index) => {
+            // Category filter
+            if (currentCategory !== 'all' && vehicle.category !== currentCategory) {
+                return false;
+            }
+
+            // Search filter
+            if (searchQuery) {
+                const name = (vehicle.name + ' ' + vehicle.model).toLowerCase();
+                if (!name.includes(searchQuery)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        if (filtered.length === 0) {
+            elements.vehicleList.innerHTML = getEmptyTemplate();
+            return;
+        }
+
+        elements.vehicleList.innerHTML = filtered.map((vehicle, displayIndex) => {
+            const originalIndex = catalog.indexOf(vehicle);
+            const isSelected = originalIndex === selectedVehicleIndex;
+            const imgSrc = `https://imgur.com/${vehicle.img}.png`;
+            const fallbackSrc = `https://gta5dev.online/magic/autoshop/${vehicle.img}.png`;
+
+            return `
+                <div class="autoshop__vehicle-item ${isSelected ? 'selected' : ''}" data-index="${originalIndex}">
+                    <img class="autoshop__vehicle-img" src="${imgSrc}" alt="${vehicle.name}" onerror="this.src='${fallbackSrc}'; this.onerror=null;">
+                    <div class="autoshop__vehicle-info">
+                        <span class="autoshop__vehicle-name">${escapeHtml(vehicle.name)} ${escapeHtml(vehicle.model)}</span>
+                        <span class="autoshop__vehicle-brand">${escapeHtml(vehicle.name)}</span>
+                    </div>
+                    <span class="autoshop__vehicle-price">$${formatMoney(vehicle.price)}</span>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function updateBalance() {
+        if (elements.balanceValue) {
+            elements.balanceValue.textContent = formatMoney(playerMoney);
+        }
+    }
+
+    function buyVehicle(isOrg) {
+        if (selectedVehicleIndex < 0) return;
+
+        const vehicle = catalog[selectedVehicleIndex];
+        if (!vehicle) return;
+
+        if (playerMoney < vehicle.price) {
+            showNotification('Недостаточно средств!', 'error');
+            return;
+        }
+
+        // Отправляем: vehicleIndex, isOrg (1=обычная, 2=орг), colorIndex
+        notifyServer('cef:autoshop:buy', selectedVehicleIndex, isOrg ? 2 : 1, selectedColorIndex);
+        closeAutoshop();
+    }
+
+    function startTestDrive() {
+        if (selectedVehicleIndex < 0) return;
+        notifyServer('cef:autoshop:testDrive', selectedVehicleIndex);
+        closeAutoshop();
+    }
+
+    function notifyServer(...args) {
+        if (typeof mp !== 'undefined' && mp.trigger) {
+            mp.trigger(...args);
+        }
+    }
+
+    function calculateTopSpeed(vehicle) {
+        // Estimate top speed based on acceleration
+        const baseSpeed = 350 - (vehicle.acceleration * 30);
+        return Math.max(180, Math.round(baseSpeed / 10) * 10);
+    }
+
+    function formatMoney(amount) {
+        return new Intl.NumberFormat('ru-RU').format(Math.floor(amount));
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    function debounce(fn, delay) {
+        let timeoutId;
+        return function(...args) {
+            clearTimeout(timeoutId);
+            timeoutId = setTimeout(() => fn.apply(this, args), delay);
+        };
+    }
+
+    function showNotification(message, type = 'info') {
+        // Simple notification - could be enhanced
+        console.log(`[AutoShop] ${type}: ${message}`);
+    }
+
+    // Expose functions for RAGE:MP client
+    window.onOpenAutoshop = onOpenAutoshop;
+    window.autoshop = {
+        getState: () => ({
+            catalog: catalog.length,
+            selectedIndex: selectedVehicleIndex,
+            category: currentCategory,
+            search: searchQuery
+        })
+    };
+})();

@@ -1,0 +1,125 @@
+===== FILE: packages\rp_core\bank.js =====
+const db = require('./db');
+const { changeMoney } = require('./economy');
+
+// Точки банка и банкоматов
+const BANK_POINTS = [
+    { name: 'Центральный банк', pos: new mp.Vector3(149.9, -1040.5, 29.3) },
+    { name: 'Банкомат (Аэропорт)', pos: new mp.Vector3(-1032.0, -2734.5, 20.1) },
+    { name: 'Банкомат (Магазин 24/7)', pos: new mp.Vector3(33.2, -1348.2, 29.5) }
+];
+
+BANK_POINTS.forEach((b) => {
+    mp.markers.new(1, new mp.Vector3(b.pos.x, b.pos.y, b.pos.z - 1.0), 1.3, {
+        color: [16, 185, 129, 160],
+        visible: false
+    });
+    mp.labels.new(`~g~${b.name}~n~~w~Нажмите ~g~E~w~ чтобы открыть`, new mp.Vector3(b.pos.x, b.pos.y, b.pos.z + 0.5), {
+        los: true,
+        font: 4,
+        drawDistance: 12
+    });
+});
+
+async function loadBank(player) {
+    if (!player.accountId) return 0;
+    const [rows] = await db.query('SELECT bank FROM accounts WHERE id = ?', [player.accountId]);
+    const bal = rows.length ? (rows[0].bank || 0) : 0;
+    player.setVariable('bank', bal);
+    return bal;
+}
+
+async function changeBank(player, delta) {
+    if (!player.accountId) return 0;
+    const current = player.getVariable('bank') || 0;
+    const next = Math.max(0, current + delta);
+    await db.query('UPDATE accounts SET bank = ? WHERE id = ?', [next, player.accountId]);
+    player.setVariable('bank', next);
+    return next;
+}
+
+function sendBankState(player, notifyType = '', notifyMsg = '') {
+    const payload = {
+        name: player.name,
+        card: `4276 •••• •••• ${String(1000 + (player.accountId % 8999))}`,
+        cash: player.getVariable('money') || 0,
+        bank: player.getVariable('bank') || 0,
+        notifyType,
+        notifyMsg
+    };
+    player.call('client:updateBank', [JSON.stringify(payload)]);
+}
+
+// Открытие банкомата по клавише E
+mp.events.add('server:bankInteract', async (player) => {
+    if (!player.accountId) return;
+    const near = BANK_POINTS.some((b) => player.dist(b.pos) <= 2.5);
+    if (!near) return;
+
+    await loadBank(player);
+    player.call('client:openBank');
+    setTimeout(() => sendBankState(player), 150);
+});
+
+// Пополнение счёта
+mp.events.add('server:bankDeposit', async (player, amountStr) => {
+    if (!player.accountId) return;
+    const amount = parseInt(amountStr);
+    if (!amount || amount <= 0) return sendBankState(player, 'error', 'Введите корректную сумму.');
+
+    const cash = player.getVariable('money') || 0;
+    if (cash < amount) return sendBankState(player, 'error', 'Недостаточно наличных.');
+
+    await changeMoney(player, -amount);
+    await changeBank(player, amount);
+    sendBankState(player, 'ok', `Счёт пополнен на $${amount.toLocaleString('ru-RU')}.`);
+});
+
+// Снятие со счёта
+mp.events.add('server:bankWithdraw', async (player, amountStr) => {
+    if (!player.accountId) return;
+    const amount = parseInt(amountStr);
+    if (!amount || amount <= 0) return sendBankState(player, 'error', 'Введите корректную сумму.');
+
+    const bank = player.getVariable('bank') || 0;
+    if (bank < amount) return sendBankState(player, 'error', 'Недостаточно средств на карте.');
+
+    await changeBank(player, -amount);
+    await changeMoney(player, amount);
+    sendBankState(player, 'ok', `Вы сняли $${amount.toLocaleString('ru-RU')}.`);
+});
+
+// Перевод другому игроку по серверному ID
+mp.events.add('server:bankTransfer', async (player, targetIdStr, amountStr) => {
+    if (!player.accountId) return;
+    const targetId = parseInt(targetIdStr);
+    const amount = parseInt(amountStr);
+
+    if (isNaN(targetId) || !amount || amount <= 0) {
+        return sendBankState(player, 'error', 'Укажите корректный ID игрока и сумму.');
+    }
+
+    const target = mp.players.at(targetId);
+    if (!target || !target.accountId || target === player) {
+        return sendBankState(player, 'error', 'Игрок не найден в сети.');
+    }
+
+    const bank = player.getVariable('bank') || 0;
+    if (bank < amount) return sendBankState(player, 'error', 'Недостаточно средств на карте.');
+
+    await changeBank(player, -amount);
+    await loadBank(target);
+    await changeBank(target, amount);
+
+    target.outputChatBox(`!{#10b981}[Банк] Вам поступил перевод $${amount.toLocaleString('ru-RU')} от ${player.name} [${player.id}].`);
+    sendBankState(player, 'ok', `Переведено $${amount.toLocaleString('ru-RU')} игроку ${target.name}.`);
+});
+
+mp.events.addCommand('tpbank', (player) => {
+    if (Number(player.adminLevel || 0) < 1) { player.outputChatBox('!{#ef4444}[Доступ] Команда доступна с 1-го уровня администрации.'); return; }
+    player.dimension = 0;
+    player.position = new mp.Vector3(149.9, -1038.0, 29.3);
+    player.outputChatBox('!{#10b981}[Телепорт] Вы у входа в Центральный банк.');
+});
+
+module.exports = { loadBank, changeBank };

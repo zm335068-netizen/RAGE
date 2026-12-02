@@ -1,0 +1,37 @@
+===== FILE: packages\rp_core\blips.js =====
+const MAP_BLIPS = [
+    // Основные фракции
+    { name: 'LSPD', sprite: 60, color: 3, pos: [428.2, -981.3, 30.7], scale: 1.0 },
+    { name: 'FIB', sprite: 498, color: 40, pos: [2575.71, -293.50, 93.41], scale: 1.0 },
+    { name: 'Sheriff Department', sprite: 60, color: 38, pos: [-448.5, 6013.2, 31.7], scale: 1.0 },
+    { name: 'Русская Мафия', sprite: 84, color: 27, pos: [-1521.27, 93.25, 55.80], scale: 1.0 },
+    { name: 'Итальянская мафия', sprite: 84, color: 5, pos: [-1900.0, 2048.0, 140.0], scale: 1.0 },
+
+    // Городские объекты
+    { name: 'EMS', sprite: 61, color: 1, pos: [298.6, -584.5, 43.2], scale: 0.8 },
+    { name: 'Центральный Банк', sprite: 108, color: 2, pos: [237.44, 217.66, 106.29], scale: 0.9 },
+    { name: 'Мэрия', sprite: 419, color: 0, pos: [-556.73, -176.95, 38.14], scale: 1.0 },
+
+    // Развлечения
+    { name: 'Diamond Casino', sprite: 617, color: 27, pos: [934.24, 45.05, 80.45], scale: 1.0 },
+
+    // Острова
+    { name: 'Cayo Perico', sprite: 527, color: 5, pos: [1274.31, 3327.77, 5.29], scale: 1.0 },
+
+    // Услуги
+    { name: 'LSC Tuning', sprite: 72, color: 5, pos: [-361.14, -132.64, 38.08], scale: 0.9 },
+    { name: 'Автосалон', sprite: 225, color: 5, pos: [-56.8, -1096.6, 26.4], scale: 0.8 },
+    { name: 'Магазин 24/7', sprite: 52, color: 2, pos: [25.7, -1347.3, 29.5], scale: 0.7 },
+    { name: 'Магазин одежды', sprite: 73, color: 4, pos: [75.4, -1392.9, 29.3], scale: 0.7 },
+];
+
+MAP_BLIPS.forEach((b) => {
+    mp.blips.new(b.sprite, new mp.Vector3(b.pos[0], b.pos[1], b.pos[2]), {
+        name: b.name,
+        color: b.color,
+        shortRange: false,
+        scale: b.scale || 0.8
+    });
+});
+
+console.log('[BLIPS] Загружено ' + MAP_BLIPS.length + ' иконок на карту (LSPD, FIB, LSSD, Мафия, EMS, Банк, Мэрия, Казино, Cayo Perico, Услуги).');
